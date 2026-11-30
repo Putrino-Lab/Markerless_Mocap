@@ -78,6 +78,23 @@ Compare its `summary.txt` with the FreeMoCap-based one for the same minutes: the
 
 **Recordings with a participant** use the same commands, with the calibration made for that session (if the cameras moved between the session and a calibration, that calibration doesn't fit). Their results stay on the laptop or approved storage: the viewer, videos and demo video show the participant, so they are never shared outside the study team or put on GitHub.
 
+## If the 3D looks wrong
+
+Signs: reprojection errors in `summary.txt` far above 5 px (tens or hundreds), or bone lengths that make no sense (shoulders much narrower than the person's, segments whose SD is 50+ mm). Two different problems cause this, and they need different fixes. Find out which:
+```bat
+python processing\check_tracking.py "<recording>\processed"
+```
+It takes a few seconds and needs no 3D. It reports one of:
+
+- **The cameras agree with each other and with the calibration**: the problem is elsewhere (look at the viewer).
+- **A camera follows someone else** (or no consistent body at all): with the therapist beside the patient, MediaPipe can lock on to the therapist in one camera. It lists the times; check them in the viewer. Fix: draw a box around the patient in each camera, then process again (MediaPipe runs again, inside the boxes):
+  ```bat
+  python processing\pick_regions.py "<recording>"
+  python processing\process_recording.py "<recording>" --calibration "<calibration>"
+  ```
+  Make each box generous: head to hips, both arms at full reach, the table where the hands work.
+- **The calibration doesn't fit**: both cameras follow the same body, but a camera was moved or turned after the board was recorded. The 3D can't be trusted with that calibration. Use a calibration recorded with the cameras exactly as they were; this is why the protocol records the board at the start and the end of every session.
+
 ## Settings worth knowing
 
 | Option | Default | When to change it |

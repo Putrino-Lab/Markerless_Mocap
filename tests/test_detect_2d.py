@@ -84,3 +84,22 @@ def test_freemocap_import_matches_frames(tmp_path):
     assert kp.shape == (n_cams, len(part["keep"]), 75, 3)
     assert np.array_equal(kp[0, :, 0, 0], np.array(part["keep"], np.float32))
     assert np.all(kp[:, :, 0, 2] == 1) and np.isnan(kp[:, :, 1, 2]).all()
+
+
+def test_regions_crop_and_put_points_back(tmp_path):
+    session = simulated(tmp_path)
+    cl = session_io.clip(session)
+    whole = detect_2d.run(cl, tmp_path / "a", model="fake", workers=1)
+    box = [0, 0, 320, 360]                                    # left half of cam1's picture only
+    detect_2d.save_regions(session, {"cam1": box})
+    regions = detect_2d.load_regions(session)
+    assert regions == {"cam1": box}
+    cropped = detect_2d.run(cl, tmp_path / "b", model="fake", workers=1, regions=regions)
+    x_whole, x_crop = whole[0, :, 0, 0], cropped[0, :, 0, 0]
+    inside = np.isfinite(x_whole) & (x_whole < 300)
+    outside = np.isfinite(x_whole) & (x_whole > 340)
+    assert inside.any() and outside.any()
+    assert np.allclose(x_crop[inside], x_whole[inside], atol=0.01)   # same pixels as without the box
+    assert np.isnan(x_crop[outside]).all()                           # nothing found outside it
+    assert np.allclose(cropped[1], whole[1], equal_nan=True)         # cam2 had no box
+    assert json.loads((tmp_path / "b" / "keypoints_2d.json").read_text())["regions"] == {"cam1": box}

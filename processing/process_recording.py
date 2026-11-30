@@ -17,6 +17,7 @@ Options:
                            MediaPipe: minutes instead of hours.
     --model tasks          MediaPipe's newer models instead of Holistic (experimental).
     --redo-2d              run MediaPipe again even if this folder already has 2D points.
+    --whole-picture        ignore regions.json (boxes around the patient from pick_regions.py).
     --cutoff 6 --hand-cutoff 8   low-pass filter cutoffs in Hz (body, hands).
     --auto-cutoff          use the cutoffs Winter's residual analysis suggests for this recording.
     --max-error 15         drop 3D points that disagree with a camera by more than this (px).
@@ -117,12 +118,16 @@ def out_dir_for(recording, start, end, out):
 def get_2d(cl, out, args):
     """Reuse, import or detect the 2D points."""
     kp_path = out / "keypoints_2d.npy"
+    regions = {} if args.whole_picture else detect_2d.load_regions(args.recording)
     if kp_path.exists() and not args.redo_2d and not args.from_freemocap:
         kp = np.load(kp_path)
-        if kp.shape[:2] == (len(cl["cams"]), len(cl["keep"])):
-            info = json.loads((out / "keypoints_2d.json").read_text()) if (out / "keypoints_2d.json").exists() else {}
+        info = json.loads((out / "keypoints_2d.json").read_text()) if (out / "keypoints_2d.json").exists() else {}
+        same_regions = info.get("source") == "freemocap" or (info.get("regions") or {}) == regions
+        if kp.shape[:2] == (len(cl["cams"]), len(cl["keep"])) and same_regions:
             print(f"  reusing the 2D points already in {out.name} ({info.get('source', '?')})")
             return kp, info
+        if not same_regions:
+            print("  the regions in regions.json have changed since MediaPipe last ran: running it again")
     if args.from_freemocap:
         print(f"  reading FreeMoCap's 2D points from {args.from_freemocap}")
         kp = detect_2d.load_freemocap(args.from_freemocap, cl)
@@ -133,7 +138,10 @@ def get_2d(cl, out, args):
               f"{n / 2.5 / 60:.0f}-{n / 1.5 / 60:.0f} minutes. Leave this window open; if it closes, run the "
               "same command again and it carries on.")
         opts = {"complexity": 2, "smoothing": not args.no_mediapipe_smoothing} if args.model == "holistic" else {}
-        kp = detect_2d.run(cl, out, args.model, args.workers, **opts)
+        if regions:
+            print("  looking only inside the boxes in regions.json: "
+                  + ", ".join(f"{k} {v[2] - v[0]}x{v[3] - v[1]} px" for k, v in regions.items()))
+        kp = detect_2d.run(cl, out, args.model, args.workers, regions, **opts)
     return kp, json.loads((out / "keypoints_2d.json").read_text())
 
 
@@ -445,6 +453,7 @@ def main(argv=None):
     ap.add_argument("--no-mediapipe-smoothing", action="store_true")
     ap.add_argument("--workers", type=int)
     ap.add_argument("--redo-2d", action="store_true")
+    ap.add_argument("--whole-picture", action="store_true")
     ap.add_argument("--min-confidence", type=float, default=0.5)
     ap.add_argument("--max-error", type=float, default=15.0)
     ap.add_argument("--max-gap", type=int, default=10)

@@ -24,6 +24,11 @@ again and it carries on where it stopped.
 
 --from-freemocap "<FreeMoCap recording folder>" reads 2D points FreeMoCap already made
 for this recording instead of running MediaPipe again (minutes instead of hours).
+
+Regions: if the recording folder has a regions.json (made by pick_regions.py), each
+camera's picture is cropped to its box before MediaPipe sees it, so someone sitting
+beside the patient isn't tracked by mistake. The points are put back in whole-picture
+pixels. --whole-picture ignores the boxes.
 """
 import argparse
 import json
@@ -194,6 +199,23 @@ def fix_hand_sides(kp):
     return int(swap.sum())
 
 
+def load_regions(recording):
+    """{label: [x0, y0, x1, y1]} from <recording>/regions.json, or {} if there isn't one."""
+    path = Path(recording) / "regions.json"
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text())
+    return {k: [int(v) for v in box] for k, box in data.get("regions", data).items() if box}
+
+
+def save_regions(recording, regions):
+    path = Path(recording) / "regions.json"
+    path.write_text(json.dumps({"regions": {k: list(map(int, v)) for k, v in regions.items() if v},
+                                "note": "boxes (x0, y0, x1, y1 in pixels) MediaPipe looks inside; "
+                                        "made by processing/pick_regions.py"}, indent=2))
+    return path
+
+
 def make_detector(model, **opts):
     if model == "holistic":
         return HolisticDetector(**opts)
@@ -213,7 +235,7 @@ def _partial_paths(out_dir, label):
 
 def detect_camera(job):
     """Run the detector over one camera's frames, saving progress. Runs in its own process."""
-    cam, indices, fps, out_dir, model, opts, key = job
+    cam, indices, fps, out_dir, model, opts, key, box = job
     data_path, info_path = _partial_paths(Path(out_dir), cam["label"])
     n = len(indices)
     kp, done = np.full((n, N_POINTS, 3), np.nan, np.float32), 0
@@ -232,7 +254,14 @@ def detect_camera(job):
             for k in range(done, n):
                 img = reader.image(indices[k])
                 if img is not None:
-                    kp[k] = detector.detect(img, k * 1000.0 / fps)
+                    if box:
+                        x0, y0, x1, y1 = box
+                        found = detector.detect(np.ascontiguousarray(img[y0:y1, x0:x1]), k * 1000.0 / fps)
+                        found[:, 0] += x0
+                        found[:, 1] += y0
+                        kp[k] = found
+                    else:
+                        kp[k] = detector.detect(img, k * 1000.0 / fps)
                 if (k + 1) % SAVE_EVERY == 0 or k + 1 == n:
                     np.save(data_path.with_suffix(".tmp.npy"), kp)
                     os.replace(data_path.with_suffix(".tmp.npy"), data_path)
@@ -247,13 +276,17 @@ def detect_camera(job):
     return cam["label"], kp, (n - done) / max(time.time() - t_start, 1e-9)
 
 
-def run(cl, out_dir, model="holistic", workers=None, **opts):
+def run(cl, out_dir, model="holistic", workers=None, regions=None, **opts):
     """Detect 2D points in every camera for the frames of a clip (session_io.clip).
+    regions: optional {label: [x0, y0, x1, y1]} boxes to look inside.
     Returns keypoints (n_cams, n_frames, 75, 3) and saves keypoints_2d.npy + .json."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    key = f"{model}|{json.dumps(opts, sort_keys=True)}|{cl['keep'][0]}-{cl['keep'][-1]}|{len(cl['keep'])}"
-    jobs = [(c, cl["picks"][c["label"]], cl["fps"], str(out_dir), model, opts, key) for c in cl["cams"]]
+    regions = regions or {}
+    key = (f"{model}|{json.dumps(opts, sort_keys=True)}|{cl['keep'][0]}-{cl['keep'][-1]}|{len(cl['keep'])}"
+           f"|{json.dumps(regions, sort_keys=True)}")
+    jobs = [(c, cl["picks"][c["label"]], cl["fps"], str(out_dir), model, opts, key, regions.get(c["label"]))
+            for c in cl["cams"]]
     workers = min(len(jobs), workers or len(jobs), os.cpu_count() or 1)
     t0 = time.time()
     if workers <= 1:
@@ -265,7 +298,7 @@ def run(cl, out_dir, model="holistic", workers=None, **opts):
     by_label = {label: kp for label, kp, _ in results}
     kp = np.stack([by_label[c["label"]] for c in cl["cams"]])
     swapped = fix_hand_sides(kp)
-    info = {"source": model, "settings": opts, "frames": kp.shape[1], "cameras": cl["labels"],
+    info = {"source": model, "settings": opts, "regions": regions, "frames": kp.shape[1], "cameras": cl["labels"],
             "start_s": cl["seconds"][0], "end_s": cl["seconds"][-1], "hands_swapped": swapped,
             "minutes": round((time.time() - t0) / 60, 1), "mediapipe_version": "" if model == "fake" else _mp_version()}
     np.save(out_dir / "keypoints_2d.npy", kp)
@@ -348,6 +381,7 @@ def main(argv=None):
     ap.add_argument("--no-mediapipe-smoothing", action="store_true", help="holistic only: turn its own smoothing off")
     ap.add_argument("--workers", type=int, help="processes to run at once (default: one per camera)")
     ap.add_argument("--from-freemocap", type=Path, help="use 2D points FreeMoCap already made for this recording")
+    ap.add_argument("--whole-picture", action="store_true", help="ignore regions.json")
     a = ap.parse_args(argv)
     cl = session_io.clip(a.recording, a.start, a.end)
     out = a.out or a.recording / "processed"
@@ -356,7 +390,8 @@ def main(argv=None):
         save_imported(kp, out, cl, a.from_freemocap)
     else:
         opts = {"complexity": a.complexity, "smoothing": not a.no_mediapipe_smoothing} if a.model == "holistic" else {}
-        kp = run(cl, out, a.model, a.workers, **opts)
+        regions = {} if a.whole_picture else load_regions(a.recording)
+        kp = run(cl, out, a.model, a.workers, regions, **opts)
     print(f"Saved {out / 'keypoints_2d.npy'}: {kp.shape[1]} frames from {kp.shape[0]} cameras")
 
 
