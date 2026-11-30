@@ -1,0 +1,72 @@
+# This repository is public. Never commit data: video, recordings, calibration
+# recordings, keypoints, joint angles, or anything about a participant.
+data/
+recordings/
+sessions/
+outputs/
+mocap-work/
+
+# Video and camera recordings
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.mjpeg
+*.mjpg
+*.bag
+
+# Images and frames (figures for the docs go in docs/figures/)
+*.png
+*.jpg
+*.jpeg
+*.bmp
+*.tif
+*.tiff
+!docs/figures/*.png
+!docs/figures/*.jpg
+
+# Arrays, depth, point clouds
+*.npy
+*.npz
+*.raw
+*.ply
+*.pcd
+*.h5
+*.hdf5
+*.pkl
+
+# Motion and physiological data (kinematics, EMG, frame logs)
+*.csv
+*.c3d
+*.trc
+*.mot
+*.sto
+*.xdf
+*.edf
+
+# Session and calibration files written during recording/processing
+session.json
+*_camera_calibration.toml
+
+# Archives and documents that might hold participant information
+*.zip
+*.7z
+*.xlsx
+*.docx
+
+# SDK logs (the Orbbec SDK writes a Log\ folder wherever a script runs)
+Log/
+*.log
+*.log.txt
+
+# Python, editors, OS
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.env
+.venv/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

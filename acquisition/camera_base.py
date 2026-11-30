@@ -1,0 +1,116 @@
+"""What every camera type shares: a frame queue, a writer thread, and the summary in session.json.
+
+Each camera type (Orbbec, Azure Kinect, simulated) only has to deliver JPEG frames
+with their timestamps through put_frame(). The writer saves the JPEG bytes exactly
+as the camera sent them, one after another in <label>_<serial>.mjpeg, and writes one
+CSV row per frame:
+
+  frame                 0, 1, 2, ... in the order written
+  device_index          the camera's own frame counter (blank if it has none)
+  timestamp_us          the camera's own clock
+  system_timestamp_us   when the computer received the frame (computer clock, microseconds)
+  global_timestamp_us   camera clock synced to the computer (Orbbec only; blank otherwise)
+  host_time_ns          when this script received the frame (computer clock, nanoseconds)
+  byte_offset/length    where the frame sits in the .mjpeg file
+
+If writing fails (disk full, drive unplugged) the writer stops, keeps the error,
+and record_session.py ends the recording with a clear message instead of carrying on.
+"""
+import csv
+import queue
+import threading
+import time
+
+CSV_FIELDS = [
+    "frame", "device_index", "timestamp_us", "system_timestamp_us",
+    "global_timestamp_us", "host_time_ns", "byte_offset", "byte_length",
+]
+
+
+class CameraBase:
+    kind = "camera"          # "orbbec", "kinect", "simulated"
+
+    def __init__(self, serial, label, model=""):
+        self.serial = serial
+        self.label = label
+        self.model = model
+        self.name = f"{label}_{serial}"
+        self.firmware = ""
+        self.connection = ""
+        self.sync_mode = "STANDALONE"
+        self.profile = {}
+        self.factory_intrinsics = None
+        self.latest = None               # newest JPEG, for the preview
+        self.recording = False
+        self.queue = queue.Queue()
+        self.frames_written = 0
+        self.error = None                # set if the writer fails
+        self.video_path = None
+        self.csv_path = None
+        self.thread = None
+
+    # -- implemented by each camera type ------------------------------------------
+    def start(self):
+        raise NotImplementedError
+
+    def stop(self):
+        raise NotImplementedError
+
+    def read_factory_intrinsics(self):
+        """Fill self.factory_intrinsics with the lens values stored in the camera, if it has them."""
+
+    # -- shared --------------------------------------------------------------------
+    def put_frame(self, jpeg, device_index="", timestamp_us="", system_timestamp_us="",
+                  global_timestamp_us="", host_time_ns=None):
+        """Called by the camera type for every new frame. Must return quickly."""
+        self.latest = jpeg
+        if self.recording and self.error is None:
+            self.queue.put((jpeg, device_index, timestamp_us, system_timestamp_us, global_timestamp_us,
+                            host_time_ns if host_time_ns is not None else time.time_ns()))
+
+    def start_writer(self, session_dir):
+        self.video_path = session_dir / f"{self.name}.mjpeg"
+        self.csv_path = session_dir / f"{self.name}_frames.csv"
+        self.thread = threading.Thread(target=self._write, name=f"writer-{self.label}", daemon=True)
+        self.thread.start()
+
+    def _write(self):
+        offset = 0
+        try:
+            with open(self.video_path, "wb") as video, open(self.csv_path, "w", newline="") as f:
+                rows = csv.writer(f)
+                rows.writerow(CSV_FIELDS)
+                while True:
+                    item = self.queue.get()
+                    if item is None:
+                        break
+                    jpeg, index, ts, sys_ts, global_ts, host_ns = item
+                    video.write(jpeg)
+                    rows.writerow([self.frames_written, index, ts, sys_ts, global_ts, host_ns, offset, len(jpeg)])
+                    offset += len(jpeg)
+                    self.frames_written += 1
+        except OSError as e:
+            self.error = e
+            self.recording = False
+            while True:                  # drain so nothing waits on a dead writer
+                try:
+                    if self.queue.get_nowait() is None:
+                        break
+                except queue.Empty:
+                    break
+
+    def finish_writer(self):
+        if self.thread is not None:
+            self.queue.put(None)
+            self.thread.join()
+
+    def summary(self):
+        return {
+            "label": self.label, "serial": self.serial, "kind": self.kind, "model": self.model,
+            "firmware": self.firmware, "connection": self.connection, "sync_mode": self.sync_mode,
+            "profile": self.profile, "frames_written": self.frames_written,
+            "video_file": self.video_path.name if self.video_path else None,
+            "frames_csv": self.csv_path.name if self.csv_path else None,
+            "factory_color_intrinsics": self.factory_intrinsics,
+            "writer_error": str(self.error) if self.error else None,
+        }

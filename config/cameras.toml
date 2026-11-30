@@ -1,0 +1,13 @@
+# One entry per camera. The label is written on tape on the camera and used in
+# every file name (cam1_<serial>.mjpeg, ...). Add new cameras with:
+#     python acquisition\check_devices.py --register
+
+[[camera]]
+serial = "CL2Z1650052"
+label = "cam1"
+model = "Orbbec Femto Mega"
+
+[[camera]]
+serial = "CL2Z165009V"
+label = "cam2"
+model = "Orbbec Femto Mega"
