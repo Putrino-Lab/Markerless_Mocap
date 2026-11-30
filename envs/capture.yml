@@ -1,4 +1,5 @@
 # Environment for recording (Orbbec Femto Mega and Azure Kinect DK).
+#   set PYTHONNOUSERSITE=1
 #   conda env create -f envs\capture.yml
 #   conda activate mocap-capture
 # The Azure Kinect also needs Microsoft's Azure Kinect Sensor SDK 1.4.1 installed

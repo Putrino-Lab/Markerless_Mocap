@@ -7,11 +7,19 @@ Everything runs on the ARC laptop. Recordings, results and calibrations stay in 
 In the Miniforge Prompt:
 ```bat
 cd %USERPROFILE%\Documents\Markerless_Mocap
+set PYTHONNOUSERSITE=1
 conda env create -f envs\process.yml
 conda activate mocap-process
 python -m pytest tests
 ```
-About 10 minutes the first time. The tests should all pass. Use `conda activate mocap-process` for everything below (recording still uses `mocap-capture`).
+About 10 minutes the first time. The tests should all pass.
+
+If MediaPipe or matplotlib later "couldn't load" (for example `No module named 'dateutil'`), pip skipped packages it found in `%APPDATA%\Python` while building the environment. Fix it with:
+```bat
+conda activate mocap-process
+python -m pip install python-dateutil six colorama pygments
+python -m pip check
+``` Use `conda activate mocap-process` for everything below (recording still uses `mocap-capture`).
 
 ## 1. Calibrate
 

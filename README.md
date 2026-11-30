@@ -55,11 +55,12 @@ We call MediaPipe directly instead of going through FreeMoCap. [docs/why_our_own
    cd %USERPROFILE%\Documents
    git clone https://github.com/Putrino-Lab/Markerless_Mocap
    cd Markerless_Mocap
+   set PYTHONNOUSERSITE=1
    conda env create -f envs\capture.yml
    conda env create -f envs\process.yml
    conda activate mocap-capture
    ```
-   `mocap-capture` is for recording, `mocap-process` for processing (it has MediaPipe 0.10.14).
+   `mocap-capture` is for recording, `mocap-process` for processing (it has MediaPipe 0.10.14). `set PYTHONNOUSERSITE=1` keeps pip from skipping packages it finds in `%APPDATA%\Python`, which the environments can't see once active.
 
 ### 2. Set up the cameras
 

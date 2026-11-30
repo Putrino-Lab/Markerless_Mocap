@@ -47,6 +47,12 @@ TASK_MODELS = {
              "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"),
 }
 SAVE_EVERY = 300
+MISSING_PACKAGE_HELP = (
+    "Usually a package the environment is missing. In the Miniforge Prompt:\n"
+    "    conda activate mocap-process\n"
+    "    python -m pip install python-dateutil six colorama pygments\n"
+    "    python -m pip check\n"
+    "pip check should say 'No broken requirements found'; if it names another package, install that too.")
 
 
 # ------------------------------------------------------------------ detectors
@@ -59,9 +65,11 @@ class HolisticDetector:
         try:
             import mediapipe as mp
             holistic = mp.solutions.holistic
-        except (ImportError, AttributeError):
-            raise SystemExit("MediaPipe Holistic isn't available in this environment. Use the mocap-process "
-                             "environment (envs\\process.yml, mediapipe 0.10.14), or add --model tasks.")
+        except ImportError as e:
+            raise SystemExit(f"MediaPipe couldn't load: {e}.\n" + MISSING_PACKAGE_HELP)
+        except AttributeError:
+            raise SystemExit("This MediaPipe version has no Holistic model. Use the mocap-process environment "
+                             "(envs\\process.yml, mediapipe 0.10.14), or add --model tasks.")
         self.version = mp.__version__
         self.settings = dict(model_complexity=complexity, smooth_landmarks=smoothing,
                              min_detection_confidence=min_confidence, min_tracking_confidence=min_confidence)

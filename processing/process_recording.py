@@ -389,8 +389,9 @@ def overview_png(path, cl, A, A_raw, q, claps, title):
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
-    except ImportError:
-        print("(overview.png not made: matplotlib isn't installed)")
+    except ImportError as e:
+        print(f"(overview.png not made: matplotlib couldn't load: {e}. Fix: conda activate mocap-process, then "
+              "python -m pip install python-dateutil six colorama pygments)")
         return
     t = np.array(cl["seconds"])
 

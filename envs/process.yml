@@ -1,6 +1,9 @@
 # Environment for processing (calibration, MediaPipe, 3D, filtering, viewer).
+#   set PYTHONNOUSERSITE=1
 #   conda env create -f envs\process.yml
 #   conda activate mocap-process
+# The first line stops pip from counting packages in %APPDATA%\Python as already installed:
+# they're hidden once the environment is active, and MediaPipe then fails to load.
 # MediaPipe is pinned to 0.10.14, the last version with Holistic (what FreeMoCap uses).
 # The other versions are the ones that already run together on the ARC laptop (FreeMoCap 1.8.2's).
 # MediaPipe brings opencv-contrib-python; don't also install opencv-python here.
@@ -18,6 +21,10 @@ dependencies:
       - numpy==1.26.2
       - scipy==1.11.4
       - matplotlib==3.8.2
+      - python-dateutil
+      - six
       - pytest
+      - colorama
+      - pygments
 variables:
   PYTHONNOUSERSITE: "1"
