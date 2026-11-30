@@ -18,11 +18,14 @@ The goal is to measure arm, forearm and finger movement while a patient does the
     │
     │  calibration (ChArUco board, recorded at the start and end of every session)
     ▼
- 2D keypoints per camera (MediaPipe: 33 body points, 21 per hand)
+    │  processing/calibrate.py           where every camera is (ChArUco board, bundle adjustment)
     ▼
- 3D keypoints (processing/triangulate.py)  ──  filtering, joint angles, hand opening
+ 2D keypoints per camera (processing/detect_2d.py: MediaPipe, 33 body points, 21 per hand)
     ▼
- demo video + summary  (both cameras with the tracking drawn on, a 3D view, a quality timeline)
+ 3D keypoints (triangulate.py) ── cleaning and jitter filtering (filtering.py) ── joint angles (angles.py)
+    ▼
+ viewer.html (videos with tracking, 3D skeleton you can turn, angles, quality timeline),
+ summary.txt, angles.csv, demo.mp4          all run by processing/process_recording.py
 ```
 
 We call MediaPipe directly instead of going through FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why and shows that our triangulation reproduces FreeMoCap's 3D output exactly.
@@ -32,10 +35,11 @@ We call MediaPipe directly instead of going through FreeMoCap. [docs/why_our_own
 | Folder | What it does |
 |---|---|
 | `acquisition/` | Find cameras, record from all of them at once, check a recording, export videos |
-| `processing/` | Read recordings and line the cameras up in time; triangulate 2D points into 3D |
+| `processing/` | Calibrate, run MediaPipe, build and filter the 3D skeleton, joint angles, viewer and demo video |
+| `hardware/` | The Arduino trigger box for hardware sync (sketch and wiring) |
 | `tools/` | Rescue a recording from a damaged flash drive |
 | `config/` | Which camera is which (`cameras.toml`), Orbbec sync settings |
-| `envs/` | The conda environment for recording |
+| `envs/` | Conda environments: `capture.yml` for recording, `process.yml` for processing |
 | `docs/` | Camera setup, recording protocol, troubleshooting, design notes |
 | `tests/` | Automated checks that run without any cameras |
 
@@ -52,8 +56,10 @@ We call MediaPipe directly instead of going through FreeMoCap. [docs/why_our_own
    git clone https://github.com/Putrino-Lab/Markerless_Mocap
    cd Markerless_Mocap
    conda env create -f envs\capture.yml
+   conda env create -f envs\process.yml
    conda activate mocap-capture
    ```
+   `mocap-capture` is for recording, `mocap-process` for processing (it has MediaPipe 0.10.14).
 
 ### 2. Set up the cameras
 
@@ -83,8 +89,12 @@ python acquisition\check_session.py "<recording folder>"
 You want 30 fps, no dropped frames, and every camera within half a frame (16.7 ms) of the others.
 
 ### 5. Process it
-
-Being built: calibration, MediaPipe 2D tracking, triangulation, joint angles and the demo video are moving over from the first working version. See the status below.
+```bat
+conda activate mocap-process
+python processing\calibrate.py "<calibration recording folder>"
+python processing\process_recording.py "<recording folder>" --calibration "<calibration recording folder>"
+```
+Then open `<recording folder>\processed\viewer.html`. MediaPipe takes 1.5-2.5 hours for a 10-minute recording; try `--start 60 --end 180` first. Everything about processing, including how to run last week's recordings: [docs/processing_guide.md](docs/processing_guide.md).
 
 ## Status
 
@@ -93,21 +103,22 @@ Being built: calibration, MediaPipe 2D tracking, triangulation, joint angles and
 | Recording from Orbbec Femto Mega | Working (tested Nov 2026, 2 cameras, 1080p30) |
 | Recording from Azure Kinect DK | Written; first test with the device pending |
 | Recording check, video export, flash-drive rescue | Working |
-| Triangulation | Working; matches FreeMoCap to 0.0000 mm on the same 2D points |
-| Calibration for 3-4 mixed cameras | Next |
-| MediaPipe 2D tracking without FreeMoCap | Next |
-| Joint angles, hand opening, demo video | Moving over from the first version |
-| Hardware sync (Arduino trigger) | Planned; cameras are lined up by computer timestamps until then |
+| Triangulation | Working; matches FreeMoCap to 0.0002 mm on the same 2D points |
+| Calibration for 2-4 mixed cameras | Working; on the Nov 24 recording it matches the calibration made then to 0.01° and under 1 mm. Tested on 3 synthetic cameras |
+| MediaPipe 2D step without FreeMoCap | Written and tested with a stand-in detector; first run on a real recording pending |
+| Cleaning and jitter filtering, joint angles, hand measures | Working on the Nov 17 recording (FreeMoCap's 2D points) |
+| Viewer and demo video | Working |
+| Hardware sync (Arduino trigger) | Sketch and software written and tested against a simulated Arduino; waiting for the hub and parts |
+| Azure Kinect, third Femto Mega | Supported in the code; waiting for set-up |
 | EMG | Later |
 
 ## Running the tests
 
 ```bat
-conda activate mocap-capture
-pip install pytest
+conda activate mocap-process
 python -m pytest tests
 ```
-The tests use a simulated camera, so no hardware is needed.
+The tests use simulated cameras, a synthetic person and a stand-in for MediaPipe, so no hardware or recordings are needed.
 
 ## License
 

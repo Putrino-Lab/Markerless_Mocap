@@ -1,0 +1,88 @@
+# Processing a recording, step by step
+
+Everything runs on the ARC laptop. Recordings, results and calibrations stay in `Documents\mocap-work\` and `freemocap_data\`, outside the repository; nothing here is uploaded anywhere.
+
+## Once: the processing environment
+
+In the Miniforge Prompt:
+```bat
+cd %USERPROFILE%\Documents\Markerless_Mocap
+conda env create -f envs\process.yml
+conda activate mocap-process
+python -m pytest tests
+```
+About 10 minutes the first time. The tests should all pass. Use `conda activate mocap-process` for everything below (recording still uses `mocap-capture`).
+
+## 1. Calibrate
+
+Give it the calibration recording's folder:
+```bat
+python processing\calibrate.py "%USERPROFILE%\Documents\mocap-work\recordings\2026-11-24_160029_self-calib-end"
+```
+About 2 minutes. It saves `camera_calibration.toml` and `calibration_report.txt` in that folder. Read the report:
+
+- **Leftover error** per camera: under 1 px is good, over 2 px means record the calibration again.
+- **Board squares measured in 3D**: should be 80 mm, within 1%.
+- **Shared views**: every camera should share at least 30 views with another camera.
+
+Options: `--floor 57` if the board lay flat on the table 57 s in (gives a true vertical, see the recording protocol); `--compare "<older .toml>"` to see whether the cameras moved since another calibration.
+
+## 2. Process
+
+```bat
+python processing\process_recording.py "<recording folder>" --calibration "<calibration recording folder>"
+```
+
+MediaPipe is the slow part: about 2-4 frames per second per camera, with both cameras running side by side. A 10-minute recording (18,000 frames) takes roughly 1.5-2.5 hours; leave the window open. If the window closes or the laptop sleeps, run the same command again and it carries on from the last saved point (every 300 frames). Everything after MediaPipe takes a minute or two, and re-running with different filter settings reuses the 2D points.
+
+To try things quickly, process part of a recording: `--start 60 --end 180` (seconds). The results go to `processed_60-180s\` instead of `processed\`.
+
+## 3. Look at the results
+
+In `<recording>\processed\`:
+
+| File | What it's for |
+|---|---|
+| `viewer.html` | **Start here.** Double-click; opens in Edge or Chrome. Camera videos with the tracking drawn on, the 3D skeleton (drag to turn, scroll to zoom), angles before and after filtering, and a timeline of the whole recording coloured by tracking quality. Space plays, arrow keys step a frame. Keep it with `viewer_data.js` and `videos\` |
+| `summary.txt` | How often each camera saw the arms and each hand, reprojection error, what the cleaning removed, jitter before and after filtering, bone-length steadiness, angle ranges, claps |
+| `angles.csv` | Every angle, every frame; opens in Excel |
+| `quality.csv` | Every frame: what each camera saw, each camera's error |
+| `overview.png` | Angles, hand coverage and error over the whole recording |
+| `points_3d.npy` | The final 3D points for analysis in Python (frames x 75 points x 3, mm) |
+
+For a video to show people: `python processing\make_demo_video.py "<recording>\processed" --start 60 --end 120` (or add `--demo` to `process_recording.py`).
+
+## Last week's recordings
+
+**Self-test (Nov 24, 15:48), in minutes, using the 2D points FreeMoCap already found:**
+```bat
+python processing\calibrate.py "%USERPROFILE%\Documents\mocap-work\recordings\2026-11-24_160029_self-calib-end" --compare "%USERPROFILE%\freemocap_data\calibrations\calibration_2026-11-24_1600_camera_calibration.toml"
+
+python processing\process_recording.py "%USERPROFILE%\Documents\mocap-work\recordings\2026-11-24_154807_self-arat-fm" --calibration "%USERPROFILE%\Documents\mocap-work\recordings\2026-11-24_160029_self-calib-end" --from-freemocap "%USERPROFILE%\freemocap_data\recording_sessions\2026-11-24_154807_self-arat-fm"
+```
+The first command should report that the cameras haven't moved compared with the 16:00 calibration. The second takes about 5-10 minutes, most of it making the viewer's videos.
+
+**Self-test with our own MediaPipe step**, two minutes of it first (about 30-45 minutes):
+```bat
+python processing\process_recording.py "%USERPROFILE%\Documents\mocap-work\recordings\2026-11-24_154807_self-arat-fm" --calibration "%USERPROFILE%\Documents\mocap-work\recordings\2026-11-24_160029_self-calib-end" --start 60 --end 180
+```
+Compare its `summary.txt` with the FreeMoCap-based one for the same minutes: they should be close.
+
+**Recordings with a participant** use the same commands, with the calibration made for that session (if the cameras moved between the session and a calibration, that calibration doesn't fit). Their results stay on the laptop or approved storage: the viewer, videos and demo video show the participant, so they are never shared outside the study team or put on GitHub.
+
+## Settings worth knowing
+
+| Option | Default | When to change it |
+|---|---|---|
+| `--cutoff` / `--hand-cutoff` | 6 / 8 Hz | Lower = smoother but slower movements get rounded off. `summary.txt` shows what Winter's residual analysis suggests; `--auto-cutoff` uses that |
+| `--max-error` | 15 px | 3D points disagreeing with a camera by more than this (and 3x that point's usual error) are dropped |
+| `--max-gap` | 10 frames | Gaps up to a third of a second are filled with a straight line; longer ones stay empty |
+| `--min-confidence` | 0.5 | MediaPipe body points it rates less visible than this are left out |
+| `--model tasks` | holistic | MediaPipe's newer models (experimental) |
+| `--no-videos` | | Viewer without camera videos: much faster |
+
+## What the numbers mean
+
+- **Reprojection error**: take a 3D point, project it back into a camera, measure how far it lands from where MediaPipe put it. Under about 5 px is good. With two cameras, a bad calibration and a bad detection look the same, so compare calibrations on the same 2D points.
+- **Jitter**: how much a value wobbles from frame to frame beyond smooth movement. Filtering should cut it to a half or less.
+- **Segment-length SD**: real bones don't change length, so how much the upper arm "changes length" is a direct measure of tracking noise. Low-pass filtering barely changes it: most of it is slow error in where MediaPipe puts the elbow and shoulder, not frame-to-frame jitter. That's what a fitted body model (inverse kinematics, OpenSim) fixes next.

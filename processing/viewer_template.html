@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Markerless mocap viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #111315; --panel: #181b1e; --panel2: #1f2327; --line: #2c3136; --ink: #e8eaec; --muted: #8d959c;
+    --right: #2896eb; --left: #eb4646; --rhand: #50dcff; --lhand: #ffaa50; --good: #3cbe5a; --part: #f5a028; --none: #3a3f44;
+    --accent: #e8eaec;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 13px/1.35 "Segoe UI", system-ui, -apple-system, sans-serif; overflow: hidden; }
+  button, select { font: inherit; color: var(--ink); background: var(--panel2); border: 1px solid var(--line);
+    border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover, select:hover { border-color: #4a5158; }
+  button.on { background: #2d3a46; border-color: #4f6b85; }
+  label.tog { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  label.tog input { accent-color: #7fb3e0; }
+  #app { display: grid; height: 100vh; grid-template-rows: auto minmax(0, 38fr) minmax(0, 50fr) auto; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line);
+    background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 14px; font-weight: 600; margin: 0 8px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 34vw; }
+  #time { font-variant-numeric: tabular-nums; min-width: 190px; color: var(--muted); }
+  #time b { color: var(--ink); font-weight: 600; }
+  .spacer { flex: 1; }
+  #cams { display: grid; gap: 6px; padding: 6px; min-height: 0; }
+  .tile { position: relative; background: #000; border-radius: 6px; overflow: hidden; min-height: 0; }
+  .tile video, .tile canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .tile video { object-fit: contain; }
+  .tile .tag { position: absolute; left: 8px; top: 6px; font-weight: 600; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .tile .chips { position: absolute; right: 8px; top: 6px; display: flex; gap: 8px; font-size: 12px;
+    text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .chip::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px;
+    background: var(--none); vertical-align: 0; }
+  .chip.ok::before { background: var(--good); }
+  #lower { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 6px; padding: 0 6px; min-height: 0; }
+  #view3d { position: relative; background: var(--panel); border-radius: 6px; overflow: hidden; min-height: 0; }
+  #view3d canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; }
+  #view3d canvas.drag { cursor: grabbing; }
+  #viewbar { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; flex-wrap: wrap; z-index: 2; }
+  #viewbar button { padding: 2px 8px; font-size: 12px; background: rgba(31,35,39,.85); }
+  #hint3d { position: absolute; left: 10px; bottom: 8px; color: var(--muted); font-size: 11.5px; pointer-events: none; }
+  #side { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+  .card { background: var(--panel); border-radius: 6px; padding: 8px 10px; }
+  #readout { flex: 1; overflow: auto; min-height: 0; }
+  #readout table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  #readout th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 0; }
+  #readout td { text-align: right; padding: 2px 0 2px 8px; white-space: nowrap; }
+  #readout td { cursor: pointer; border-radius: 4px; padding: 2px 6px; }
+  #readout td .raw { display: block; color: var(--muted); font-size: 11px; line-height: 1.1; }
+  #readout td.sel { background: #2d3a46; }
+  #readout td.hd { color: var(--muted); cursor: default; }
+  #readout .note { color: var(--muted); font-size: 11px; margin-top: 4px; }
+  #chartcard { height: 190px; display: flex; flex-direction: column; }
+  #chartcard .head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
+  #chartcard select { padding: 1px 6px; font-size: 12px; max-width: 200px; }
+  #chart { flex: 1; width: 100%; min-height: 0; }
+  #timeline { padding: 6px; }
+  #tl { width: 100%; height: 92px; display: block; background: var(--panel); border-radius: 6px; cursor: pointer; }
+  .legend { display: flex; gap: 14px; color: var(--muted); font-size: 11.5px; padding: 4px 4px 0; flex-wrap: wrap; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none; align-items: center; justify-content: center; z-index: 10; }
+  #modal .box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; width: min(900px, 92vw); max-height: 86vh;
+    display: flex; flex-direction: column; }
+  #modal .box header { border: 0; background: none; }
+  #modal pre { margin: 0; padding: 0 16px 16px; overflow: auto; font: 12px/1.4 Consolas, "Cascadia Mono", monospace; color: #d5d9dd; }
+  #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg);
+    color: var(--muted); font-size: 15px; z-index: 20; }
+</style>
+</head>
+<body>
+<div id="loading">Loading the recording…</div>
+<div id="app">
+  <header>
+    <h1 id="title"></h1>
+    <button id="play" title="Space">▶ Play</button>
+    <button id="back" title="Shift+Left: back 1 s">−1 s</button>
+    <button id="prev" title="Left: back one frame">◀</button>
+    <button id="next" title="Right: forward one frame">▶</button>
+    <button id="fwd" title="Shift+Right: forward 1 s">+1 s</button>
+    <select id="speed" title="[ and ] change speed">
+      <option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+      <option value="1" selected>1×</option><option value="2">2×</option>
+    </select>
+    <span id="time"></span>
+    <span class="spacer"></span>
+    <label class="tog"><input type="checkbox" id="show2d" checked> 2D points</label>
+    <label class="tog"><input type="checkbox" id="showRings" checked> 3D in cameras</label>
+    <label class="tog"><input type="checkbox" id="showRaw"> Before filtering</label>
+    <label class="tog"><input type="checkbox" id="showTrails" checked> Wrist paths</label>
+    <label class="tog"><input type="checkbox" id="showCams" checked> Cameras</label>
+    <button id="info">Summary</button>
+  </header>
+  <section id="cams"></section>
+  <section id="lower">
+    <div id="view3d">
+      <canvas id="c3d"></canvas>
+      <div id="viewbar"></div>
+      <div id="hint3d">Drag to turn · scroll to zoom · right-drag or Shift+drag to move · double-click to reset</div>
+    </div>
+    <div id="side">
+      <div class="card" id="readout"></div>
+      <div class="card" id="chartcard">
+        <div class="head"><select id="series"></select><span id="chartval" style="color:var(--muted)"></span></div>
+        <canvas id="chart"></canvas>
+      </div>
+    </div>
+  </section>
+  <section id="timeline">
+    <canvas id="tl"></canvas>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--good)"></span>hand seen by 2+ cameras (3D possible)</span>
+      <span><span class="sw" style="background:var(--part)"></span>one camera</span>
+      <span><span class="sw" style="background:var(--none)"></span>none</span>
+      <span>lines: arm reprojection error per camera, 0–20 px</span>
+      <span><span class="sw" style="background:#e8eaec"></span>claps</span>
+    </div>
+  </section>
+</div>
+<div id="modal"><div class="box"><header><h1>Summary</h1><span class="spacer"></span><button id="close">Close</button></header><pre id="summary"></pre></div></div>
+<script src="viewer_data.js"></script>
+<script>
+"use strict";
+const D = window.MOCAP_DATA;
+if (!D) { document.getElementById("loading").textContent = "viewer_data.js is missing: keep viewer.html, viewer_data.js and the videos folder together."; throw new Error("no data"); }
+
+// ---------------------------------------------------------------- data
+function decode(a) {
+  const bin = atob(a.b64), buf = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+  const T = { "<i2": Int16Array, "<f4": Float32Array, "u1": Uint8Array }[a.dtype];
+  return new T(buf.buffer);
+}
+const N = D.n, FPS = D.fps, NC = D.labels.length, NP = D.names.length, MISSING = -32768;
+const P3 = decode(D.arrays.p3), P3R = decode(D.arrays.p3raw), P2 = decode(D.arrays.p2);
+const ANG = decode(D.arrays.ang), ANGR = decode(D.arrays.angraw), HANDS = decode(D.arrays.hands), ARMERR = decode(D.arrays.armerr);
+const C = D.center;
+function p3(arr, f, p) {           // world mm, or null
+  const i = (f * NP + p) * 3;
+  if (arr[i] === MISSING || arr[i + 1] === MISSING || arr[i + 2] === MISSING) return null;
+  return [arr[i] / 2 + C[0], arr[i + 1] / 2 + C[1], arr[i + 2] / 2 + C[2]];
+}
+function p2(c, f, p) {
+  const i = ((c * N + f) * NP + p) * 2;
+  if (P2[i] === MISSING || P2[i + 1] === MISSING) return null;
+  return [P2[i] / 4, P2[i + 1] / 4];
+}
+const nS = D.series.length;
+function ang(arr, s, f) { const v = arr[s * N + f]; return Number.isFinite(v) ? v : null; }
+
+// ---------------------------------------------------------------- vectors
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const matv = (M, v) => [dot(M[0], v), dot(M[1], v), dot(M[2], v)];
+
+// project a world point into a calibrated camera (OpenCV lens model)
+function camProject(cam, X) {
+  const x = add(matv(cam.R, X), cam.t);
+  if (x[2] <= 1) return null;
+  const a = x[0] / x[2], b = x[1] / x[2], d = cam.D.concat([0, 0, 0, 0, 0, 0, 0, 0]);
+  const r2 = a * a + b * b;
+  const rad = (1 + d[0] * r2 + d[1] * r2 * r2 + d[4] * r2 * r2 * r2) / (1 + d[5] * r2 + d[6] * r2 * r2 + d[7] * r2 * r2 * r2);
+  const xd = a * rad + 2 * d[2] * a * b + d[3] * (r2 + 2 * a * a);
+  const yd = b * rad + d[2] * (r2 + 2 * b * b) + 2 * d[3] * a * b;
+  return [cam.K[0][0] * xd + cam.K[0][2], cam.K[1][1] * yd + cam.K[1][2]];
+}
+
+// ---------------------------------------------------------------- colours
+const css = getComputedStyle(document.documentElement);
+const COL = k => css.getPropertyValue(k).trim();
+const KIND = { r: COL("--right"), l: COL("--left"), c: "#c8c8c8", rh: COL("--rhand"), lh: COL("--lhand") };
+const LEG = new Set(["23-25", "25-27", "24-26", "26-28"]);
+const CAMCOL = ["#d8d8d8", "#78dc78", "#dc82dc", "#78b4e6"];
+
+// ---------------------------------------------------------------- state
+let cur = 0, playing = false, speed = 1, selSeries = 0;
+const el = id => document.getElementById(id);
+const opt = { show2d: true, showRings: true, showRaw: false, showTrails: true, showCams: true };
+for (const k of Object.keys(opt)) el(k).addEventListener("change", e => { opt[k] = e.target.checked; drawAll(); });
+
+// ---------------------------------------------------------------- camera tiles
+const camsEl = el("cams");
+camsEl.style.gridTemplateColumns = `repeat(${NC}, minmax(0, 1fr))`;
+const tiles = D.labels.map((label, c) => {
+  const div = document.createElement("div"); div.className = "tile";
+  let video = null;
+  if (D.videos[c]) {
+    video = document.createElement("video");
+    video.src = D.videos[c]; video.muted = true; video.preload = "auto"; video.playsInline = true;
+    video.addEventListener("seeked", () => drawTile(c));
+    video.addEventListener("loadeddata", () => drawTile(c));
+    div.appendChild(video);
+  }
+  const canvas = document.createElement("canvas"); div.appendChild(canvas);
+  const tag = document.createElement("div"); tag.className = "tag"; tag.textContent = label; div.appendChild(tag);
+  const chips = document.createElement("div"); chips.className = "chips";
+  chips.innerHTML = `<span class="chip" data-k="arms">arms</span><span class="chip" data-k="rh">R hand</span><span class="chip" data-k="lh">L hand</span><span class="err"></span>`;
+  div.appendChild(chips);
+  camsEl.appendChild(div);
+  return { div, video, canvas, chips, cam: D.cameras[c] };
+});
+const master = tiles.find(t => t.video) ? tiles.find(t => t.video).video : null;
+
+function fitCanvas(cv) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  return [w, h, dpr];
+}
+
+function drawTile(c) {
+  const T = tiles[c], cam = T.cam, [W, H, dpr] = fitCanvas(T.canvas), g = T.canvas.getContext("2d");
+  g.clearRect(0, 0, W, H);
+  const [iw, ih] = cam.size, s = Math.min(W / iw, H / ih), ox = (W - iw * s) / 2, oy = (H - ih * s) / 2;
+  if (!T.video) {
+    g.fillStyle = "#0b0c0d"; g.fillRect(ox, oy, iw * s, ih * s);
+  }
+  const P = q => [ox + q[0] * s, oy + q[1] * s];
+  const f = cur;
+  if (opt.show2d) {
+    g.lineCap = "round";
+    for (const [a, b, k] of D.links) {
+      const A = p2(c, f, a), B = p2(c, f, b);
+      if (!A || !B) continue;
+      const hand = k === "rh" || k === "lh";
+      g.strokeStyle = KIND[k]; g.globalAlpha = LEG.has(a + "-" + b) ? 0.35 : 0.95;
+      g.lineWidth = (hand ? 1.4 : 2.6) * dpr;
+      const pa = P(A), pb = P(B);
+      g.beginPath(); g.moveTo(pa[0], pa[1]); g.lineTo(pb[0], pb[1]); g.stroke();
+    }
+    g.globalAlpha = 1;
+    for (let p = 0; p < NP; p++) {
+      const A = p2(c, f, p); if (!A) continue;
+      const q = P(A); g.fillStyle = p >= 54 ? KIND.lh : p >= 33 ? KIND.rh : "#f0f0f0";
+      g.beginPath(); g.arc(q[0], q[1], (p >= 33 ? 1.8 : 2.6) * dpr, 0, 7); g.fill();
+    }
+  }
+  if (opt.showRings) {
+    g.strokeStyle = "#ffffff"; g.lineWidth = 1.1 * dpr;
+    for (let p = 11; p < NP; p++) {
+      if (p > 16 && p < 33) continue;
+      const X = p3(P3, f, p); if (!X) continue;
+      const u = camProject(cam, X); if (!u) continue;
+      const q = P(u); g.beginPath(); g.arc(q[0], q[1], (p >= 33 ? 3 : 5.5) * dpr, 0, 7); g.stroke();
+    }
+  }
+  // status chips
+  const seen = pts => pts.every(p => p2(c, f, p));
+  const any = (a, b) => { for (let p = a; p < b; p++) if (p2(c, f, p)) return true; return false; };
+  const st = { arms: seen([11, 12, 13, 14, 15, 16]), rh: any(33, 54), lh: any(54, 75) };
+  for (const ch of T.chips.querySelectorAll(".chip")) ch.classList.toggle("ok", st[ch.dataset.k]);
+  const e = ARMERR[c * N + f];
+  T.chips.querySelector(".err").textContent = Number.isFinite(e) ? `arm error ${e.toFixed(1)} px` : "arm error –";
+}
+
+// ---------------------------------------------------------------- 3D view
+const c3d = el("c3d");
+const UP = norm(D.up), FWD0 = norm(D.forward);
+let target = D.center.slice(), yaw = 0, pitch = 0, dist = 2600;
+const home = { yaw: 0.6, pitch: 0.28, dist: 2200 };
+function resetView() { target = D.center.slice(); yaw = home.yaw; pitch = home.pitch; dist = home.dist; draw3d(); }
+function basis() {
+  // eye direction: start from the person's front, turn by yaw about up, tilt by pitch
+  const side = norm(cross(UP, FWD0));     // the person's left
+  const h = add(mul(FWD0, Math.cos(yaw)), mul(side, Math.sin(yaw)));
+  const toEye = norm(add(mul(h, Math.cos(pitch)), mul(UP, Math.sin(pitch))));
+  const eye = add(target, mul(toEye, dist));
+  const f = mul(toEye, -1), r = norm(cross(f, UP)), d = cross(f, r);
+  return { eye, f, r, d };
+}
+function viewFrom(name) {
+  if (name === "front") { yaw = 0; pitch = 0.12; }
+  else if (name === "side") { yaw = Math.PI / 2; pitch = 0.12; }
+  else if (name === "top") { yaw = 0.0001; pitch = 1.53; }
+  else if (name.startsWith("cam")) {
+    const cam = D.cameras[+name.slice(3)];
+    const Rt = [[cam.R[0][0], cam.R[1][0], cam.R[2][0]], [cam.R[0][1], cam.R[1][1], cam.R[2][1]], [cam.R[0][2], cam.R[1][2], cam.R[2][2]]];
+    const center = mul(matv(Rt, cam.t), -1);
+    const v = sub(center, target), L = Math.hypot(...v), u = norm(v);
+    const side = norm(cross(UP, FWD0));
+    pitch = Math.asin(Math.max(-1, Math.min(1, dot(u, UP))));
+    yaw = Math.atan2(dot(u, side), dot(u, FWD0)); dist = L;
+  }
+  draw3d();
+}
+const vb = el("viewbar");
+for (const [k, lbl] of [["home", "Reset"], ["front", "Front"], ["side", "Side"], ["top", "Top"]].concat(D.labels.map((l, i) => ["cam" + i, "From " + l]))) {
+  const b = document.createElement("button"); b.textContent = lbl;
+  b.onclick = () => k === "home" ? resetView() : viewFrom(k); vb.appendChild(b);
+}
+
+function draw3d() {
+  const [W, H, dpr] = fitCanvas(c3d), g = c3d.getContext("2d");
+  g.fillStyle = COL("--panel"); g.fillRect(0, 0, W, H);
+  const B = basis(), focal = 0.9 * Math.min(W, H) * 1.6;
+  const proj = X => {
+    const v = sub(X, B.eye), z = dot(v, B.f);
+    if (z < 50) return null;
+    return [W / 2 + focal * dot(v, B.r) / z, H / 2 + focal * dot(v, B.d) / z, z];
+  };
+  // floor grid
+  const floorH = D.floor ? 0 : null;
+  const base = floorH !== null ? sub(target, mul(UP, dot(target, UP) - floorH)) : sub(D.center, mul(UP, 950));
+  const ax1 = FWD0, ax2 = norm(cross(UP, FWD0));
+  g.strokeStyle = "#2a2f34"; g.lineWidth = 1 * dpr;
+  for (let i = -8; i <= 8; i++) {
+    for (const [a, b] of [[ax1, ax2], [ax2, ax1]]) {
+      const p = proj(add(base, add(mul(a, i * 250), mul(b, -2000)))), q = proj(add(base, add(mul(a, i * 250), mul(b, 2000))));
+      if (p && q) { g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.stroke(); }
+    }
+  }
+  // cameras
+  if (opt.showCams) D.cameras.forEach((cam, i) => {
+    const Rt = [[cam.R[0][0], cam.R[1][0], cam.R[2][0]], [cam.R[0][1], cam.R[1][1], cam.R[2][1]], [cam.R[0][2], cam.R[1][2], cam.R[2][2]]];
+    const O = mul(matv(Rt, cam.t), -1), s = 120;
+    const [w, h] = cam.size, fx = cam.K[0][0];
+    const corner = (x, y) => add(O, matv(Rt, [s * (x - cam.K[0][2]) / fx, s * (y - cam.K[1][2]) / fx, s]));
+    const cs = [corner(0, 0), corner(w, 0), corner(w, h), corner(0, h)].map(proj), o = proj(O);
+    if (!o || cs.some(v => !v)) return;
+    g.strokeStyle = CAMCOL[i % 4]; g.lineWidth = 1.2 * dpr; g.beginPath();
+    for (const v of cs) { g.moveTo(o[0], o[1]); g.lineTo(v[0], v[1]); }
+    g.moveTo(cs[0][0], cs[0][1]); for (const v of cs.concat([cs[0]])) g.lineTo(v[0], v[1]);
+    g.stroke(); g.fillStyle = CAMCOL[i % 4]; g.font = `${11 * dpr}px Segoe UI, sans-serif`; g.fillText(D.labels[i], o[0] + 6 * dpr, o[1] - 6 * dpr);
+  });
+  // wrist paths, last second
+  if (opt.showTrails) for (const [p, col] of [[16, KIND.r], [15, KIND.l]]) {
+    let prev = null;
+    for (let k = Math.max(0, cur - Math.round(FPS)); k <= cur; k++) {
+      const X = p3(P3, k, p), q = X ? proj(X) : null;
+      if (q && prev) { g.strokeStyle = col; g.globalAlpha = 0.15 + 0.6 * (k - cur + FPS) / FPS; g.lineWidth = 2 * dpr;
+        g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(q[0], q[1]); g.stroke(); }
+      prev = q;
+    }
+    g.globalAlpha = 1;
+  }
+  // skeletons: raw (grey, behind) then filtered
+  const skeleton = (arr, raw) => {
+    const segs = [];
+    for (const [a, b, k] of D.links) {
+      if (a < 11 && k !== "rh" && k !== "lh") continue;
+      const A = p3(arr, cur, a), Bp = p3(arr, cur, b); if (!A || !Bp) continue;
+      const pa = proj(A), pb = proj(Bp); if (!pa || !pb) continue;
+      segs.push([pa, pb, k, LEG.has(a + "-" + b), (pa[2] + pb[2]) / 2]);
+    }
+    segs.sort((u, v) => v[4] - u[4]);
+    for (const [pa, pb, k, leg, z] of segs) {
+      const hand = k === "rh" || k === "lh";
+      g.strokeStyle = raw ? "#9aa1a8" : KIND[k];
+      g.globalAlpha = raw ? 0.55 : leg ? 0.3 : 1;
+      g.lineWidth = Math.max(1, (raw ? 1.2 : hand ? 2.2 : 4.5) * dpr * 2600 / z);
+      g.beginPath(); g.moveTo(pa[0], pa[1]); g.lineTo(pb[0], pb[1]); g.stroke();
+    }
+    g.globalAlpha = 1;
+    if (!raw) {
+      const head = p3(arr, cur, 0), q = head ? proj(head) : null;
+      if (q) { g.strokeStyle = "#c8c8c8"; g.lineWidth = 2 * dpr; g.beginPath(); g.arc(q[0], q[1], focal * 95 / q[2], 0, 7); g.stroke(); }
+      for (const p of [11, 12, 13, 14, 15, 16, 23, 24]) {
+        const X = p3(arr, cur, p), q2 = X ? proj(X) : null;
+        if (q2) { g.fillStyle = "#f0f0f0"; g.beginPath(); g.arc(q2[0], q2[1], Math.max(2, 5 * dpr * 2600 / q2[2]), 0, 7); g.fill(); }
+      }
+    }
+  };
+  if (opt.showRaw) skeleton(P3R, true);
+  skeleton(P3, false);
+  // scale bar: 50 cm at the target's depth
+  const px = focal * 500 / dist;
+  g.strokeStyle = COL("--muted"); g.lineWidth = 2 * dpr; g.beginPath();
+  g.moveTo(W - 20 * dpr - px, H - 22 * dpr); g.lineTo(W - 20 * dpr, H - 22 * dpr); g.stroke();
+  g.fillStyle = COL("--muted"); g.font = `${11 * dpr}px Segoe UI, sans-serif`; g.fillText("50 cm", W - 20 * dpr - px, H - 28 * dpr);
+}
+
+// mouse: turn, zoom, move
+let dragging = null;
+c3d.addEventListener("contextmenu", e => e.preventDefault());
+c3d.addEventListener("pointerdown", e => {
+  dragging = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey };
+  c3d.setPointerCapture(e.pointerId); c3d.classList.add("drag");
+});
+c3d.addEventListener("pointermove", e => {
+  if (!dragging) return;
+  const dx = e.clientX - dragging.x, dy = e.clientY - dragging.y;
+  dragging.x = e.clientX; dragging.y = e.clientY;
+  if (dragging.pan) {
+    const B = basis(), k = dist / 900;
+    target = add(target, add(mul(B.r, -dx * k), mul(B.d, -dy * k)));
+  } else {
+    yaw -= dx * 0.008; pitch = Math.max(-1.45, Math.min(1.53, pitch + dy * 0.006));
+  }
+  draw3d();
+});
+c3d.addEventListener("pointerup", e => { dragging = null; c3d.classList.remove("drag"); });
+c3d.addEventListener("wheel", e => { e.preventDefault(); dist = Math.max(300, Math.min(15000, dist * Math.exp(e.deltaY * 0.001))); draw3d(); }, { passive: false });
+c3d.addEventListener("dblclick", resetView);
+
+// ---------------------------------------------------------------- readout and chart
+const sel = el("series");
+D.series.forEach((s, i) => { const o = document.createElement("option"); o.value = i; o.textContent = `${s.label} (${s.unit})`; sel.appendChild(o); });
+sel.onchange = () => { selSeries = +sel.value; drawSide(); };
+const fmt = (v, u) => v === null ? "–" : Math.round(v) + (u === "°" ? "°" : " " + u);
+// one row per measure, right and left side by side
+const rows = [];
+D.series.forEach((s, i) => {
+  const side = s.key.startsWith("R_") ? "R" : s.key.startsWith("L_") ? "L" : "C";
+  const name = s.label.replace(/ [RL]$/, "");
+  let row = rows.find(r => r.name === name);
+  if (!row) { row = { name, unit: s.unit }; rows.push(row); }
+  row[side] = i;
+});
+function cell(i) {
+  if (i === undefined) return "<td></td>";
+  const u = D.series[i].unit;
+  return `<td data-i="${i}" class="${i === selSeries ? "sel" : ""}">${fmt(ang(ANG, i, cur), u)}<span class="raw">${fmt(ang(ANGR, i, cur), u)}</span></td>`;
+}
+function drawSide() {
+  let html = `<table><tr><th></th><td class="hd">right</td><td class="hd">left</td></tr>`;
+  for (const r of rows) {
+    html += r.C !== undefined ? `<tr><th>${r.name}</th>${cell(r.C)}<td></td></tr>` : `<tr><th>${r.name}</th>${cell(r.R)}${cell(r.L)}</tr>`;
+  }
+  el("readout").innerHTML = html + `</table><div class="note">grey: before filtering · click a value to chart it</div>`;
+  for (const td of el("readout").querySelectorAll("td[data-i]")) td.onclick = () => { selSeries = +td.dataset.i; sel.value = selSeries; drawSide(); };
+  // chart: +-10 s
+  const cv = el("chart"), [W, H, dpr] = fitCanvas(cv), g = cv.getContext("2d");
+  g.clearRect(0, 0, W, H);
+  const span = Math.round(10 * FPS), a = Math.max(0, cur - span), b = Math.min(N - 1, cur + span);
+  let lo = Infinity, hi = -Infinity;
+  for (let k = a; k <= b; k++) for (const arr of [ANG, ANGR]) { const v = ang(arr, selSeries, k); if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+  if (!Number.isFinite(lo)) { g.fillStyle = COL("--muted"); g.font = `${12 * dpr}px Segoe UI`; g.fillText("no data here", 8 * dpr, 20 * dpr); return; }
+  const pad = (hi - lo) * 0.1 || 1; lo -= pad; hi += pad;
+  const X = k => (k - (cur - span)) / (2 * span) * W, Y = v => H - 14 * dpr - (v - lo) / (hi - lo) * (H - 22 * dpr);
+  g.strokeStyle = "#2a2f34"; g.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { const y = Y(lo + (hi - lo) * i / 4); g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  g.fillStyle = COL("--muted"); g.font = `${10 * dpr}px Segoe UI`;
+  g.fillText(hi.toFixed(0), 2, Y(hi) + 10 * dpr); g.fillText(lo.toFixed(0), 2, Y(lo) - 2);
+  const col = D.series[selSeries].key.startsWith("L_") ? KIND.l : D.series[selSeries].key.startsWith("R_") ? KIND.r : "#d8d8d8";
+  for (const [arr, c, w] of [[ANGR, "#7d858c", 1], [ANG, col, 2]]) {
+    g.strokeStyle = c; g.lineWidth = w * dpr; g.beginPath(); let pen = false;
+    for (let k = a; k <= b; k++) { const v = ang(arr, selSeries, k); if (v === null) { pen = false; continue; }
+      if (pen) g.lineTo(X(k), Y(v)); else { g.moveTo(X(k), Y(v)); pen = true; } }
+    g.stroke();
+  }
+  g.strokeStyle = "#ffffff"; g.globalAlpha = 0.5; g.beginPath(); g.moveTo(X(cur), 0); g.lineTo(X(cur), H); g.stroke(); g.globalAlpha = 1;
+  g.fillStyle = COL("--muted"); g.fillText("−10 s", 2, H - 2); g.fillText("+10 s", W - 30 * dpr, H - 2);
+  el("chartval").textContent = "grey: before filtering";
+}
+
+// ---------------------------------------------------------------- timeline
+const tl = el("tl");
+let tlImage = null;
+function buildTimeline() {
+  const [W, H, dpr] = fitCanvas(tl), off = document.createElement("canvas"); off.width = W; off.height = H;
+  const g = off.getContext("2d"), L = 74 * dpr, w = W - L - 8 * dpr;
+  g.fillStyle = COL("--panel"); g.fillRect(0, 0, W, H);
+  g.fillStyle = COL("--muted"); g.font = `${11 * dpr}px Segoe UI, sans-serif`;
+  const rows = [["R hand", 0, 8], ["L hand", 1, 26]], colors = [COL("--none"), COL("--part"), COL("--good")];
+  for (const [label, side, y] of rows) {
+    g.fillStyle = COL("--muted"); g.fillText(label, 8 * dpr, (y + 11) * dpr);
+    for (let x = 0; x < w; x++) {
+      const k0 = Math.floor(x / w * N), k1 = Math.max(k0 + 1, Math.floor((x + 1) / w * N));
+      const cnt = [0, 0, 0]; for (let k = k0; k < k1; k++) cnt[HANDS[side * N + k]]++;
+      g.fillStyle = colors[cnt.indexOf(Math.max(...cnt))]; g.fillRect(L + x, y * dpr, 1, 14 * dpr);
+    }
+  }
+  const y0 = 46 * dpr, y1 = H - 6 * dpr;
+  g.fillStyle = COL("--muted"); g.fillText("arm error", 8 * dpr, y0 + 14 * dpr);
+  g.strokeStyle = "#2a2f34"; g.strokeRect(L, y0, w, y1 - y0);
+  for (let c = 0; c < NC; c++) {
+    g.strokeStyle = CAMCOL[c % 4]; g.lineWidth = 1 * dpr; g.beginPath(); let pen = false;
+    for (let x = 0; x < w; x += 1) {
+      const k0 = Math.floor(x / w * N), k1 = Math.max(k0 + 1, Math.floor((x + 1) / w * N));
+      const vals = []; for (let k = k0; k < k1; k++) { const v = ARMERR[c * N + k]; if (Number.isFinite(v)) vals.push(v); }
+      if (!vals.length) { pen = false; continue; }
+      vals.sort((p, q) => p - q); const v = Math.min(20, vals[vals.length >> 1]);
+      const y = y1 - v / 20 * (y1 - y0);
+      if (pen) g.lineTo(L + x, y); else { g.moveTo(L + x, y); pen = true; }
+    }
+    g.stroke();
+  }
+  g.fillStyle = "#e8eaec";
+  for (const k of D.claps) g.fillRect(L + k / N * w - dpr, 4 * dpr, 2 * dpr, H - 8 * dpr);
+  tlImage = { off, L, w };
+}
+function drawTimeline() {
+  if (!tlImage) buildTimeline();
+  const [W, H, dpr] = fitCanvas(tl), g = tl.getContext("2d");
+  g.drawImage(tlImage.off, 0, 0);
+  const x = tlImage.L + cur / Math.max(1, N - 1) * tlImage.w;
+  g.fillStyle = "#ffffff"; g.fillRect(x - dpr, 0, 2 * dpr, H);
+}
+function seekFromTimeline(e) {
+  const r = tl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const x = (e.clientX - r.left) * dpr - tlImage.L;
+  setFrame(Math.round(x / tlImage.w * (N - 1)));
+}
+let tlDrag = false;
+tl.addEventListener("pointerdown", e => { tlDrag = true; tl.setPointerCapture(e.pointerId); seekFromTimeline(e); });
+tl.addEventListener("pointermove", e => { if (tlDrag) seekFromTimeline(e); });
+tl.addEventListener("pointerup", () => { tlDrag = false; });
+
+// ---------------------------------------------------------------- time and playback
+function fmtTime(sec) { const m = Math.floor(sec / 60), s = sec - 60 * m; return `${m}:${s.toFixed(2).padStart(5, "0")}`; }
+function drawAll() {
+  tiles.forEach((_, c) => drawTile(c));
+  draw3d(); drawSide(); drawTimeline();
+  const sec = D.seconds0 + cur / FPS;
+  el("time").innerHTML = `<b>${fmtTime(sec)}</b> &nbsp;frame ${cur} / ${N - 1}`;
+}
+function seekVideos() {
+  for (const T of tiles) if (T.video) T.video.currentTime = (cur + 0.5) / FPS;
+}
+function setFrame(k) {
+  cur = Math.max(0, Math.min(N - 1, k | 0));
+  if (playing) pause();
+  seekVideos(); drawAll();
+}
+let clock0 = 0, frame0 = 0;
+function play() {
+  if (cur >= N - 1) setFrame(0);
+  playing = true; el("play").textContent = "❚❚ Pause";
+  clock0 = performance.now(); frame0 = cur;
+  for (const T of tiles) if (T.video) { T.video.playbackRate = speed; T.video.currentTime = (cur + 0.5) / FPS; T.video.play().catch(() => {}); }
+  requestAnimationFrame(tick);
+}
+function pause() {
+  playing = false; el("play").textContent = "▶ Play";
+  for (const T of tiles) if (T.video) T.video.pause();
+}
+function tick(now) {
+  if (!playing) return;
+  let k;
+  if (master && master.readyState >= 2 && !master.paused) {
+    k = Math.floor(master.currentTime * FPS);
+    for (const T of tiles) if (T.video && T.video !== master && Math.abs(T.video.currentTime - master.currentTime) > 1.5 / FPS)
+      T.video.currentTime = master.currentTime;
+  } else {
+    k = frame0 + Math.floor((now - clock0) / 1000 * FPS * speed);
+  }
+  if (k >= N - 1) { cur = N - 1; drawAll(); pause(); return; }
+  if (k !== cur) { cur = Math.max(0, k); drawAll(); }
+  requestAnimationFrame(tick);
+}
+el("play").onclick = () => playing ? pause() : play();
+el("prev").onclick = () => setFrame(cur - 1);
+el("next").onclick = () => setFrame(cur + 1);
+el("back").onclick = () => setFrame(cur - Math.round(FPS));
+el("fwd").onclick = () => setFrame(cur + Math.round(FPS));
+el("speed").onchange = e => { speed = +e.target.value; if (playing) { pause(); play(); } };
+const speeds = [0.1, 0.25, 0.5, 1, 2];
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT") return;
+  const step = e.shiftKey ? Math.round(FPS) : 1;
+  if (e.code === "Space") { e.preventDefault(); playing ? pause() : play(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); setFrame(cur - step); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); setFrame(cur + step); }
+  else if (e.key === "Home") setFrame(0);
+  else if (e.key === "End") setFrame(N - 1);
+  else if (e.key === "[" || e.key === "]") {
+    const i = Math.max(0, Math.min(speeds.length - 1, speeds.indexOf(speed) + (e.key === "]" ? 1 : -1)));
+    speed = speeds[i]; el("speed").value = String(speed); if (playing) { pause(); play(); }
+  } else if (e.key === "Escape") el("modal").style.display = "none";
+});
+el("info").onclick = () => { el("summary").textContent = D.summary || "No summary.txt"; el("modal").style.display = "flex"; };
+el("close").onclick = () => { el("modal").style.display = "none"; };
+el("modal").onclick = e => { if (e.target === el("modal")) el("modal").style.display = "none"; };
+
+window.addEventListener("resize", () => { tlImage = null; drawAll(); });
+el("title").textContent = D.title; document.title = D.title + " – mocap viewer";
+el("loading").remove();
+resetView();
+drawAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+# Environment for processing (calibration, MediaPipe, 3D, filtering, viewer).
+#   conda env create -f envs\process.yml
+#   conda activate mocap-process
+# MediaPipe is pinned to 0.10.14, the last version with Holistic (what FreeMoCap uses).
+# The other versions are the ones that already run together on the ARC laptop (FreeMoCap 1.8.2's).
+# MediaPipe brings opencv-contrib-python; don't also install opencv-python here.
+name: mocap-process
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - mediapipe==0.10.14
+      - jax==0.6.1
+      - jaxlib==0.6.1
+      - opencv-contrib-python==4.8.1.78
+      - numpy==1.26.2
+      - scipy==1.11.4
+      - matplotlib==3.8.2
+      - pytest
+variables:
+  PYTHONNOUSERSITE: "1"

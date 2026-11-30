@@ -44,9 +44,24 @@ mocap-work/
 *.xdf
 *.edf
 
-# Session and calibration files written during recording/processing
+# Session, calibration and processing outputs (they live next to the recordings, never here)
 session.json
 *_camera_calibration.toml
+camera_calibration.toml
+calibration_report.txt
+processed/
+processed_*/
+viewer_data.js
+viewer.html
+summary.txt
+run_info.json
+keypoints_2d.json
+.keypoints_2d_*
+log.txt
+
+# Downloaded model files (MediaPipe Tasks)
+models/
+*.task
 
 # Archives and documents that might hold participant information
 *.zip

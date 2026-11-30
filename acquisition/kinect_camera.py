@@ -10,6 +10,11 @@ infrared and can disturb each other, and we only use colour.
 Timestamps: the Azure Kinect's device clock is written as timestamp_us, and the
 moment this script receives each frame (computer clock) as system_timestamp_us,
 the same clock the Orbbec cameras use for alignment until hardware sync.
+
+Sync: config/kinect_sync.json (written by configure_sync.py) sets STANDALONE or
+SUBORDINATE. In SUBORDINATE mode the camera takes a frame on each pulse arriving at its
+Sync in jack (from the Arduino trigger box), and the exposure can be fixed there too,
+as Microsoft recommends for synced cameras.
 """
 import threading
 import time
@@ -45,16 +50,36 @@ class KinectCamera(CameraBase):
             raise SystemExit(f"Azure Kinect: {width}x{height} @ {fps} fps isn't a colour mode it supports "
                              f"(16:9 modes: {', '.join(f'{w}x{h}' for w, h in RESOLUTIONS)}; 5, 15 or 30 fps).")
         self.pyk4a = pyk4a
+        from configure_sync import load_kinect_sync
+        sync = load_kinect_sync()
+        follow = sync["mode"].upper() == "SUBORDINATE"
         self.k4a = PyK4A(Config(color_resolution=getattr(ColorResolution, RESOLUTIONS[(width, height)]),
                                 color_format=ImageFormat.COLOR_MJPG,
                                 depth_mode=DepthMode.OFF,
                                 camera_fps=getattr(FPS, RATES[fps]),
                                 synchronized_images_only=False,
-                                wired_sync_mode=WiredSyncMode.STANDALONE),
+                                wired_sync_mode=WiredSyncMode.SUBORDINATE if follow else WiredSyncMode.STANDALONE,
+                                subordinate_delay_off_master_usec=int(sync.get("subordinate_delay_us") or 0)),
                          device_id=device_id)
         self.k4a.open()
         serial = self.k4a.serial
         super().__init__(serial, label_for(serial), "Azure Kinect DK")
+        self.sync_mode = "SUBORDINATE" if follow else "STANDALONE"
+        if follow:
+            jack = getattr(self.k4a, "sync_jack_status", None)
+            if jack is not None and not jack[0]:
+                self.k4a.close()
+                raise SystemExit(f"{self.label} (Azure Kinect) is set to follow the trigger, but nothing is plugged "
+                                 "into its Sync in jack. Plug in the cable from the trigger box, or run "
+                                 "acquisition\\configure_sync.py standalone.")
+        self.exposure_us = sync.get("exposure_us")
+        if self.exposure_us:
+            try:
+                self.k4a.exposure_mode_auto = False
+                self.k4a.exposure = int(self.exposure_us)
+            except Exception as e:
+                print(f"Note: couldn't fix {self.label}'s exposure ({e}); it stays automatic.")
+                self.exposure_us = None
         self.connection = "USB"
         self.profile = {"width": width, "height": height, "fps": fps, "format": "MJPG"}
         self._running = False
@@ -96,6 +121,11 @@ class KinectCamera(CameraBase):
             self.k4a.stop()
         except Exception:
             pass
+
+    def summary(self):
+        out = super().summary()
+        out["exposure_us"] = self.exposure_us
+        return out
 
     def read_factory_intrinsics(self):
         try:

@@ -67,9 +67,9 @@ Depth stays off on every camera. The Femto Mega and Azure Kinect depth sensors b
 
 **Now:** every camera runs on its own (STANDALONE). Recordings are lined up afterwards from the time the computer received each frame. In the first tests the cameras matched to a median of 8.7 ms and within 16.4 ms 95% of the time (half a frame is 16.7 ms).
 
-**Planned:** an Arduino sends the same trigger pulse to every camera, so they expose at the same instant. The pulse requirements:
+**Next:** an Arduino sends the same trigger pulse to every camera, so they expose at the same instant. The pulse requirements:
 
 - Femto Mega: rising edge, pulse longer than 1 ms, 1.8, 3.3 or 5 V.
 - Azure Kinect DK: 3.5 mm sync-in jack, active high, 5 V, pulse longer than 8 µs.
 
-The same Arduino can later mark the EMG recording.
+One 5 V, 2 ms pulse at exactly 30 per second meets both. The sketch, wiring and step-by-step setup are in [hardware/README.md](../hardware/README.md); `acquisition/configure_sync.py` sets the cameras' modes and `record_session.py --trigger auto` runs it. The same Arduino can later mark the EMG recording (pin 8).

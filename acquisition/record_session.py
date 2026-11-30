@@ -18,6 +18,10 @@ Options:
     --no-kinect / --no-orbbec   leave one camera type out
     --simulate N       N pretend cameras, for testing without hardware
     --list-profiles    show each Orbbec camera's colour modes
+    --trigger auto     hardware sync from the Arduino trigger box (or --trigger COM5).
+                       Set the cameras to follow it first: configure_sync.py arduino.
+                       The cameras start first and wait; then the Arduino starts pulsing,
+                       so every camera's frame k is the same moment.
 
 Recordings go to Documents\\mocap-work\\recordings\\<date>_<time>_<label>\\ on the
 laptop's own drive. Recording to a flash drive is refused unless you add
@@ -149,11 +153,18 @@ def record(args):
               f"sync {cam.sync_mode}")
     check_drive(args.out, len(cameras), args.allow_removable)
 
+    trigger, pulses_at_start = None, None
+    if args.trigger:
+        from trigger import open_trigger
+        trigger = open_trigger(args.trigger)
+        print(f"Trigger: {trigger.version} on {trigger.port}")
     for cam in cameras:
         cam.start()
     for k in keep:
         if hasattr(k, "enable_timestamp_sync"):
             k.enable_timestamp_sync()
+    if trigger is not None:
+        trigger.start(args.fps)          # the cameras are already waiting for pulses
 
     preview = not args.no_preview
     session_dir, started_at, duration, stop_reason = None, None, 0.0, "finished"
@@ -174,6 +185,7 @@ def record(args):
         for cam in cameras:
             cam.start_writer(session_dir)
         started_at = datetime.now().isoformat(timespec="seconds")
+        pulses_at_start = trigger.pulses() if trigger is not None else None
         for cam in cameras:
             cam.recording = True
         t0 = time.monotonic()
@@ -201,6 +213,15 @@ def record(args):
     finally:
         for cam in cameras:
             cam.recording = False
+        pulses_during = None
+        if trigger is not None:
+            try:
+                total = trigger.stop()
+                if session_dir is not None and pulses_at_start is not None:
+                    pulses_during = total - pulses_at_start
+            except Exception as e:
+                print(f"Note: couldn't read the trigger box at the end ({e}).")
+            trigger.close()
         for cam in cameras:
             cam.stop()
         if preview:
@@ -214,10 +235,14 @@ def record(args):
         "started_at": started_at,
         "duration_s": round(duration, 2),
         "stop_reason": stop_reason,
-        "clock_note": "Cameras are not hardware-synced; align them with system_timestamp_us "
-                      "(when the computer received each frame).",
+        "clock_note": ("Cameras hardware-triggered by the Arduino trigger box: each pulse is one frame in every "
+                       "camera." if trigger is not None else
+                       "Cameras are not hardware-synced; align them with system_timestamp_us "
+                       "(when the computer received each frame)."),
         "cameras": [cam.summary() for cam in cameras],
     }
+    if trigger is not None:
+        session["trigger"] = {**trigger.summary(), "fps": args.fps, "pulses_during_recording": pulses_during}
     with open(session_dir / "session.json", "w") as f:
         json.dump(session, f, indent=2)
 
@@ -225,6 +250,12 @@ def record(args):
     for cam in cameras:
         rate = cam.frames_written / duration if duration else 0
         print(f"  {cam.label}: {cam.frames_written} frames in {duration:.1f} s ({rate:.1f} fps)")
+    if trigger is not None and pulses_during is not None:
+        print(f"  trigger: {pulses_during} pulses while recording")
+        short = [c.label for c in cameras if abs(c.frames_written - pulses_during) > 2]
+        if short:
+            print(f"  WARNING: {', '.join(short)} saved a different number of frames than pulses sent. Check its "
+                  "sync cable and that configure_sync.py arduino was run.")
     print(f'\nCheck it with:  python acquisition\\check_session.py "{session_dir}"')
     return session_dir
 
@@ -244,6 +275,8 @@ def main(argv=None):
     ap.add_argument("--simulate", type=int, default=0, help="record from N simulated cameras (testing)")
     ap.add_argument("--allow-removable", action="store_true", help="allow recording to a flash drive")
     ap.add_argument("--list-profiles", action="store_true")
+    ap.add_argument("--trigger", help="'auto' or a COM port: hardware sync from the Arduino trigger box "
+                                      "('sim' for a pretend one)")
     return record(ap.parse_args(argv))
 
 

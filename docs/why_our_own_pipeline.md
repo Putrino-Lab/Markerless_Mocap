@@ -36,6 +36,8 @@ From the same MediaPipe 2D points (FreeMoCap's own output for a 45-second, 1,350
 
 As a cross-check. Run FreeMoCap and our pipeline on the same recording and compare the 3D points. They should agree; if they don't, one of them has a bug.
 
+`process_recording.py --from-freemocap` reads the 2D points FreeMoCap already found, which also saves re-running MediaPipe on older recordings. On the Nov 17 grasp recording (same 2D points, same calibration) our raw 3D points match FreeMoCap's to 0.0002 mm; after cleaning and filtering, the two agree to a median of 0.2 mm for the arms and 1.4 mm for the right hand (the differences are the filtering choices). Our own calibration of the Nov 24 end-of-session recording matches the calibration made then to 0.01° and under 1 mm, with 0.55 and 0.64 px leftover error and the board's squares measuring 80.0 mm in 3D.
+
 ## MediaPipe versions
 
 MediaPipe has two ways to run the body and hand models:

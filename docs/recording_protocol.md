@@ -17,10 +17,16 @@ cd %USERPROFILE%\Documents\Markerless_Mocap
    ```
    Every camera listed, every one on USB3.
 4. **Room:** nobody else in any camera's view during recording (the tracker follows one person per camera and can jump to the wrong one). Clear tall objects (laptop screens, boxes) from between the cameras and the table.
-5. **Calibration at the start:** one person moves the ChArUco board slowly through the space where the patient's arms and hands will be, tilting it in every direction, for 60 seconds:
+5. **Calibration at the start:** one person moves the ChArUco board slowly through the space where the patient's arms and hands will be, tilting it in every direction, for 60 seconds. Slowly matters: until the cameras are hardware-synced, each camera's frame can be up to 17 ms apart, and `calibrate.py` skips moments when the board moves too fast. For the last 5 seconds, lay the board flat on the table where at least one camera can see it, and note the time on the preview (it gives the calibration a true "up", used for trunk lean):
    ```bat
    python acquisition\record_session.py --label calib-start --seconds 60
    ```
+   Then, any time before processing (it takes about 2 minutes):
+   ```bat
+   conda activate mocap-process
+   python processing\calibrate.py "<calib-start folder>" --floor 57
+   ```
+   `--floor 57` = the board was lying flat 57 s into the recording. Read `calibration_report.txt`: under 1 px per camera and board squares within 1% of 80 mm is good.
 
 ## The session
 
