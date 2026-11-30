@@ -1,4 +1,4 @@
-# Notes for Claude (and anyone else working in this repo)
+# Notes for Anyone working in this repo
 
 ## The one hard rule
 This repository is public. Never add video, recordings, `session.json`, frame logs, calibration
