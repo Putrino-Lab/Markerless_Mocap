@@ -372,7 +372,7 @@ def save_imported(kp, out_dir, cl, source):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recording", type=Path)
+    ap.add_argument("recording", help="recording folder, or its label (e.g. arat), or 'latest'")
     ap.add_argument("--start", type=float, default=0.0, help="seconds from the start")
     ap.add_argument("--end", type=float, help="seconds from the start")
     ap.add_argument("--out", type=Path, help="default: <recording>\\processed")
@@ -383,6 +383,7 @@ def main(argv=None):
     ap.add_argument("--from-freemocap", type=Path, help="use 2D points FreeMoCap already made for this recording")
     ap.add_argument("--whole-picture", action="store_true", help="ignore regions.json")
     a = ap.parse_args(argv)
+    a.recording = session_io.find_recording(a.recording)
     cl = session_io.clip(a.recording, a.start, a.end)
     out = a.out or a.recording / "processed"
     if a.from_freemocap:

@@ -59,7 +59,7 @@ Tripods get bumped. In the first test one camera turned 0.58° between sessions 
 2. Install Microsoft's **Azure Kinect Sensor SDK 1.4.1** (Windows installer). It includes the **Azure Kinect Viewer**.
 3. In the Viewer: open the device, turn **depth off**, set colour to 1080p, MJPG, 30 fps, and press Start. If it offers a firmware update, take it.
 4. Aim it using the Viewer's picture, then **close the Viewer**: only one program can use a camera at a time.
-5. In the Miniforge Prompt: `pip install pyk4a` (once), then `python acquisition\check_devices.py --register` to give it a label.
+5. In the Miniforge Prompt (`mocap-capture` environment, which includes the Kinect's Python package): `python acquisition\check_devices.py --register` to give it a label.
 
 Depth stays off on every camera. The Femto Mega and Azure Kinect depth sensors both use 850 nm infrared and can disturb each other, and we only use colour.
 

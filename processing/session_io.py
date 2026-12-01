@@ -224,3 +224,35 @@ def encode_video(cam, indices, out_path, fps, width=None, crf=23):
     if proc.returncode:
         raise SystemExit(f"FFmpeg could not write {out_path}.")
     return out_path
+
+
+RECORDINGS_DIR = Path.home() / "Documents" / "mocap-work" / "recordings"
+
+
+def find_recording(name, base=None, quiet=False):
+    """A recording folder from a path, or from a short name: the label given to
+    record_session.py ("calib-start", "arat") or "latest". With a short name the newest
+    matching folder in Documents\\mocap-work\\recordings is used, and its name is printed."""
+    p = Path(str(name))
+    if p.exists():
+        return p
+    base = Path(base) if base else RECORDINGS_DIR
+    if not base.exists():
+        raise SystemExit(f"{name} isn't a folder, and there's no recordings folder at {base} to look in.")
+    folders = sorted(d for d in base.iterdir() if d.is_dir() and (d / "session.json").exists())
+    key = str(name)
+    match = folders if key.lower() == "latest" else [d for d in folders if d.name == key or d.name.endswith("_" + key)]
+    if not match:
+        recent = ", ".join(d.name for d in folders[-5:]) or "none"
+        raise SystemExit(f"No recording called {key} in {base}. Most recent: {recent}")
+    if not quiet:
+        print(f"Using {match[-1].name}")
+    return match[-1]
+
+
+def find_processed(name, base=None):
+    """A processed folder from a path, or <recording>\\processed for a recording's short name."""
+    p = Path(str(name))
+    if p.exists():
+        return p
+    return find_recording(name, base) / "processed"

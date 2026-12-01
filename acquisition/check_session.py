@@ -17,6 +17,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "processing"))
+from session_io import find_recording  # noqa: E402
+
 
 def to_int(values):
     """Column of strings to int64 array; None if any value is blank or the column is all zeros."""
@@ -163,9 +167,10 @@ def flash_test(cams, fps):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("session", type=Path)
+    ap.add_argument("session", help="recording folder, or its label (e.g. arat), or 'latest'")
     ap.add_argument("--flash", action="store_true", help="run the brightness-change sync test")
     args = ap.parse_args()
+    args.session = find_recording(args.session)
 
     csvs = sorted(args.session.glob("*_frames.csv"))
     if not csvs:

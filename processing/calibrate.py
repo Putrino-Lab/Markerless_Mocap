@@ -4,6 +4,7 @@ Record about a minute of the board being moved slowly through the space where th
 patient's arms and hands will be (docs/recording_protocol.md), then:
 
     python processing\\calibrate.py "<calibration recording folder>"
+    python processing\\calibrate.py calib-start          (the newest recording labelled calib-start)
 
 Options:
     --floor SECONDS     at this time in the recording the board was lying flat on the table
@@ -542,19 +543,25 @@ def calibrate(recording, board_path=DEFAULT_BOARD, out=None, every=1, floor=None
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recording", type=Path, help="calibration recording folder from record_session.py")
+    ap.add_argument("recording", help="calibration recording folder, or its label (calib-start), or 'latest'")
     ap.add_argument("--board", type=Path, default=DEFAULT_BOARD)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--every", type=int, default=1)
     ap.add_argument("--floor", type=float, help="seconds into the recording when the board lay flat on the table")
-    ap.add_argument("--compare", type=Path, help="an earlier calibration .toml")
+    ap.add_argument("--compare", help="an earlier calibration: a .toml, or a calibration recording's folder or label")
     ap.add_argument("--fit-lens", action="store_true")
     ap.add_argument("--max-shift", type=float, default=1.5,
                     help="skip views where the board moved more than this many px between camera frames")
     a = ap.parse_args(argv)
+    a.recording = session_io.find_recording(a.recording)
     if not (a.recording / "session.json").exists():
         raise SystemExit(f"No session.json in {a.recording}: give the calibration recording's folder.")
-    calibrate(a.recording, a.board, a.out, a.every, a.floor, a.compare, a.fit_lens, a.max_shift)
+    compare_to = a.compare
+    if compare_to and not str(compare_to).lower().endswith(".toml"):
+        compare_to = session_io.find_recording(compare_to) / "camera_calibration.toml"
+        if not compare_to.exists():
+            raise SystemExit(f"{compare_to.parent.name} hasn't been calibrated yet: run calibrate.py on it first.")
+    calibrate(a.recording, a.board, a.out, a.every, a.floor, compare_to, a.fit_lens, a.max_shift)
 
 
 if __name__ == "__main__":

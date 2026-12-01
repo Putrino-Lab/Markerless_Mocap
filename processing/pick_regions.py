@@ -64,10 +64,10 @@ def pick(recording, at=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recording", type=Path)
+    ap.add_argument("recording", help="recording folder, or its label (e.g. arat), or 'latest'")
     ap.add_argument("--at", type=float, help="seconds into the recording to show (default: the middle)")
     a = ap.parse_args(argv)
-    pick(a.recording, a.at)
+    pick(session_io.find_recording(a.recording), a.at)
 
 
 if __name__ == "__main__":

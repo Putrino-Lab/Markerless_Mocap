@@ -155,12 +155,12 @@ def build(out, recording=None, videos=True, width=960):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("processed", type=Path, help="the processed folder made by process_recording.py")
+    ap.add_argument("processed", help="the processed folder made by process_recording.py, or the recording's label")
     ap.add_argument("--recording", type=Path, help="the recording folder, if it has moved")
     ap.add_argument("--no-videos", action="store_true")
     ap.add_argument("--width", type=int, default=960)
     a = ap.parse_args(argv)
-    build(a.processed, a.recording, not a.no_videos, a.width)
+    build(session_io.find_processed(a.processed), a.recording, not a.no_videos, a.width)
 
 
 if __name__ == "__main__":

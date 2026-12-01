@@ -21,6 +21,8 @@ python -m pip install python-dateutil six colorama pygments
 python -m pip check
 ``` Use `conda activate mocap-process` for everything below (recording still uses `mocap-capture`).
 
+Every command below takes a recording's full folder path, or just the label it was recorded with (`calib-start`, `arat`), which picks the newest recording with that label in `Documents\mocap-work\recordings`, or `latest`. The folder it picked is printed first.
+
 ## 1. Calibrate
 
 Give it the calibration recording's folder:

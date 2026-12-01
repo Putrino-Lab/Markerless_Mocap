@@ -328,14 +328,14 @@ def make_demo(processed, recording=None, start=None, end=None, out=None, ghost=T
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("processed", type=Path, help="the processed folder made by process_recording.py")
+    ap.add_argument("processed", help="the processed folder made by process_recording.py, or the recording's label")
     ap.add_argument("--recording", type=Path, help="the recording folder, if it has moved")
     ap.add_argument("--start", type=float, help="seconds from the start of the recording")
     ap.add_argument("--end", type=float)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--no-ghost", action="store_true", help="don't draw the unfiltered skeleton in grey")
     a = ap.parse_args(argv)
-    make_demo(a.processed, a.recording, a.start, a.end, a.out, ghost=not a.no_ghost)
+    make_demo(session_io.find_processed(a.processed), a.recording, a.start, a.end, a.out, ghost=not a.no_ghost)
 
 
 if __name__ == "__main__":

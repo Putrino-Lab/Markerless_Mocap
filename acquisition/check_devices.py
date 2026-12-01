@@ -39,7 +39,8 @@ def main():
             except Exception as e:
                 print(f"Azure Kinect #{i}: found but couldn't open it ({e}). Close Azure Kinect Viewer and try again.")
     except ImportError:
-        print("Note: pyk4a isn't installed (Azure Kinect skipped). Install the Azure Kinect SDK, then: pip install pyk4a")
+        print("Note: pyk4a isn't installed (Azure Kinect skipped). Use the mocap-capture environment "
+              "(envs\\capture.yml), or: python -m pip install pyk4a-bundle==1.5.0")
 
     print(f"Cameras found: {len(found)}")
     known = load_cameras()

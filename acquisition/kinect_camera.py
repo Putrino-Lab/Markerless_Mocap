@@ -1,8 +1,7 @@
 """Azure Kinect DK through pyk4a (colour only, MJPG, depth off).
 
-Needs Microsoft's Azure Kinect Sensor SDK 1.4.1 installed (pyk4a loads its k4a.dll)
-and `pip install pyk4a`. Close the Azure Kinect Viewer first: only one program can
-use the camera at a time.
+Needs pyk4a (pyk4a-bundle in envs/capture.yml, which carries the Kinect libraries).
+Close the Azure Kinect Viewer first: only one program can use the camera at a time.
 
 Depth stays off: the Femto Mega and the Azure Kinect depth sensors both use 850 nm
 infrared and can disturb each other, and we only use colour.

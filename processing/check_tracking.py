@@ -213,9 +213,10 @@ def check(processed, min_conf=0.7):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("processed", type=Path, help="the processed folder made by process_recording.py")
+    ap.add_argument("processed", help="the processed folder made by process_recording.py, or the recording's label")
     ap.add_argument("--min-confidence", type=float, default=0.7)
     a = ap.parse_args(argv)
+    a.processed = session_io.find_processed(a.processed)
     for name in ("keypoints_2d.npy", "calibration.toml", "frame_times.csv"):
         if not (a.processed / name).exists():
             raise SystemExit(f"No {name} in {a.processed}. Give the processed folder process_recording.py made.")

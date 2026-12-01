@@ -4,6 +4,7 @@ In the Miniforge Prompt, from the repo folder:
 
     conda activate mocap-process
     python processing\\process_recording.py "<recording folder>" --calibration "<calibration recording folder>"
+    python processing\\process_recording.py arat --calibration calib-start      (newest recordings with those labels)
 
 --calibration takes the calibration recording's folder (calibrate.py saves its
 camera_calibration.toml there) or any calibration .toml, FreeMoCap's included.
@@ -87,7 +88,9 @@ class Tee:
 
 
 def find_calibration(path):
-    path = Path(path)
+    path = Path(str(path))
+    if not path.exists() and not str(path).lower().endswith(".toml"):
+        path = session_io.find_recording(path)          # a calibration recording's label, e.g. calib-start
     if path.is_dir():
         for name in ("camera_calibration.toml", "calibration.toml"):
             if (path / name).exists():
@@ -166,7 +169,7 @@ def stats(e):
 
 
 def process(args):
-    recording = Path(args.recording)
+    recording = args.recording = session_io.find_recording(args.recording)
     if not (recording / "session.json").exists():
         raise SystemExit(f"No session.json in {recording}: give a recording folder from record_session.py.")
     out = out_dir_for(recording, args.start, args.end, args.out)
@@ -453,8 +456,9 @@ def overview_png(path, cl, A, A_raw, q, claps, title):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recording", type=Path)
-    ap.add_argument("--calibration", type=Path, required=True)
+    ap.add_argument("recording", help="recording folder, or its label (e.g. arat), or 'latest'")
+    ap.add_argument("--calibration", required=True,
+                    help="calibration .toml, or a calibration recording's folder or label (e.g. calib-start)")
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--end", type=float)
     ap.add_argument("--out", type=Path)

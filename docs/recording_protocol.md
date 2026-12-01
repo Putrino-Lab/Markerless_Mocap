@@ -24,7 +24,7 @@ cd %USERPROFILE%\Documents\Markerless_Mocap
    Then, any time before processing (it takes about 2 minutes):
    ```bat
    conda activate mocap-process
-   python processing\calibrate.py "<calib-start folder>" --floor 57
+   python processing\calibrate.py calib-start --floor 57
    ```
    `--floor 57` = the board was lying flat 57 s into the recording. Read `calibration_report.txt`: under 1 px per camera and board squares within 1% of 80 mm is good.
 
@@ -66,9 +66,9 @@ During the recording, write down the clock time when each item starts. The recor
    ```bat
    python acquisition\record_session.py --label calib-end --seconds 60
    ```
-2. **Check every recording:**
+2. **Check every recording** (right after each one is quickest: `latest` is the one just recorded):
    ```bat
-   python acquisition\check_session.py "<recording folder>"
+   python acquisition\check_session.py latest
    ```
    Want: 30 fps, no dropped frames, every camera within half a frame of the others.
 3. **Copy** the recording folders to Mount Sinai-approved storage, then delete them from the laptop once the copy is checked. Never commit recordings to this repository.
