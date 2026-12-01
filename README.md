@@ -28,7 +28,9 @@ The goal is to measure arm, forearm and finger movement while a patient does the
  summary.txt, angles.csv, demo.mp4          all run by processing/process_recording.py
 ```
 
-We call MediaPipe directly instead of going through FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why and shows that our triangulation reproduces FreeMoCap's 3D output exactly.
+We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_works.md](docs/how_it_works.md) walks through every step: how MediaPipe is called, calibration, triangulation, filtering and angles, with the checks against FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why we moved away from FreeMoCap.
+
+**On session day,** follow [docs/session_day.md](docs/session_day.md): room setup, calibration, recording and processing, every command in order.
 
 ## What's here
 
@@ -40,7 +42,7 @@ We call MediaPipe directly instead of going through FreeMoCap. [docs/why_our_own
 | `tools/` | Rescue a recording from a damaged flash drive |
 | `config/` | Which camera is which (`cameras.toml`), Orbbec sync settings |
 | `envs/` | Conda environments: `capture.yml` for recording, `process.yml` for processing |
-| `docs/` | Camera setup, recording protocol, troubleshooting, design notes |
+| `docs/` | How it works, session-day checklist, camera setup, recording protocol, processing guide, troubleshooting |
 | `tests/` | Automated checks that run without any cameras |
 
 ## Getting started

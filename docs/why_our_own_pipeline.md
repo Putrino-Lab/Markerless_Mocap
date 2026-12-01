@@ -19,12 +19,15 @@ From the same MediaPipe 2D points (FreeMoCap's own output for a 45-second, 1,350
 
 ## What we need that FreeMoCap doesn't do
 
+Done in this repository (details in [how_it_works.md](how_it_works.md)):
+
 - Recording from Orbbec and Azure Kinect cameras with a timestamp for every frame, and lining unsynced cameras up in time.
 - Using MediaPipe's confidence for each point. FreeMoCap throws it away, so a camera that's guessing counts as much as one that sees clearly.
 - Dropping a bad camera's view when there are three or more cameras.
-- Clinical outputs: joint angles, hand opening, ARAT and Fugl-Meyer item segments.
-- A quality-check video showing where tracking fails and why.
-- Syncing with EMG.
+- Looking only inside a box around the patient, so the therapist beside them isn't tracked by mistake.
+- Joint angles and hand measures, and a quality report, viewer and demo video showing where tracking fails and why.
+
+Still to come: ARAT and Fugl-Meyer item segments, hardware sync (ready, waiting for parts), syncing with EMG.
 
 ## What FreeMoCap costs
 
