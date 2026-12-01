@@ -9,10 +9,14 @@ commit. Test data is generated on the fly (see `tests/`).
 - Scripts are run from the repository root on Windows, in a Miniforge Prompt:
   `python acquisition\record_session.py ...`. Folders are plain script folders, not packages;
   scripts import their neighbours by name.
-- Recording environment: `envs/capture.yml` (Python 3.11, pyorbbecsdk2, pyk4a, OpenCV, NumPy).
+- Recording environment: `envs/capture.yml` (Python 3.11, pyorbbecsdk2, pyk4a, OpenCV, NumPy, pyserial).
+  Processing environment: `envs/process.yml` (MediaPipe 0.10.14, OpenCV contrib, SciPy, matplotlib).
+  Code must run on Python 3.11 with NumPy 1.26 (no f-strings that reuse their own quote character).
 - Camera labels come from `config/cameras.toml`; Orbbec sync modes from `config/orbbec_sync.json`.
 - A recording is a folder of `<label>_<serial>.mjpeg` + `<label>_<serial>_frames.csv` per camera and a
   `session.json`. `processing/session_io.py` reads it; keep the CSV columns stable.
+- Processing writes to `<recording>\processed\` (see processing/README.md); keep that layout stable,
+  the viewer and demo video read it.
 - Calibration files use the anipose/FreeMoCap TOML layout (`[cam_N]` with matrix, distortions,
   rotation, translation in mm). `processing/triangulate.py` reads them.
 

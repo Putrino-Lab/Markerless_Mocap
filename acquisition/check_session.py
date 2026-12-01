@@ -179,6 +179,14 @@ def main():
               f"{', '.join(c.get('sync_mode', '?') for c in meta['cameras'])})")
         if meta.get("stop_reason", "finished") not in ("finished", "stopped with Ctrl+C"):
             print(f"  NOTE: the recording ended early: {meta['stop_reason']}")
+        trig = meta.get("trigger")
+        if trig and trig.get("pulses_during_recording") is not None:
+            n = trig["pulses_during_recording"]
+            print(f"  Hardware trigger ({trig.get('device', '?')}): {n} pulses while recording")
+            for c in meta["cameras"]:
+                diff = c["frames_written"] - n
+                verdict = "OK" if abs(diff) <= 2 else "CHECK: missed pulses (cable, sync mode) or dropped frames"
+                print(f"    {c['label']}: {c['frames_written']} frames ({diff:+d})  {verdict}")
 
     cams = [load_camera(p) for p in csvs]
     results = [check_camera(c, fps) for c in cams]

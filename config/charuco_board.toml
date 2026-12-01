@@ -1,0 +1,10 @@
+# The ChArUco calibration board (24 x 18 in poster, measured Nov 16, 2026).
+# If you print a new board, measure a square with a ruler and update the lengths:
+# every 3D distance the system reports scales with square_length_mm.
+
+name = "charuco_7x5_80mm"
+squares_x = 7              # columns of squares
+squares_y = 5              # rows (odd, so old and new OpenCV board layouts match)
+dictionary = "DICT_4X4_50"
+square_length_mm = 80.0    # measured
+marker_length_mm = 60.0    # 0.75 x square
