@@ -216,12 +216,18 @@ def residual_analysis(xyz, fps, points, cutoffs=None, order=2):
 # ------------------------------------------------------------------ checks
 
 def segment_lengths(xyz):
-    """{segment: (median mm, SD mm, frames)} for segments whose length shouldn't change."""
+    """{segment: (median mm, spread mm, frames)} for segments whose length shouldn't change.
+    The spread is a robust SD (1.4826 x median absolute deviation), so a few wild frames
+    don't swamp it."""
     out = {}
     for name, (a, b) in SEGMENTS.items():
         L = np.linalg.norm(xyz[:, b] - xyz[:, a], axis=1)
         L = L[np.isfinite(L)]
-        out[name] = (float(np.median(L)), float(np.std(L)), len(L)) if len(L) >= 10 else (np.nan, np.nan, len(L))
+        if len(L) >= 10:
+            med = float(np.median(L))
+            out[name] = (med, float(1.4826 * np.median(np.abs(L - med))), len(L))
+        else:
+            out[name] = (np.nan, np.nan, len(L))
     return out
 
 

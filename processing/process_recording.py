@@ -59,7 +59,10 @@ import detect_2d  # noqa: E402
 import filtering as flt  # noqa: E402
 import session_io  # noqa: E402
 import triangulate as tri  # noqa: E402
-from keypoints import ARMS, L_WRIST, LEFT_HAND, R_WRIST, RIGHT_HAND  # noqa: E402
+from keypoints import ARMS, L_ELBOW, L_SHOULDER, L_WRIST, LEFT_HAND, R_ELBOW, R_SHOULDER, R_WRIST, RIGHT_HAND  # noqa: E402
+
+R_ARM, L_ARM = [R_SHOULDER, R_ELBOW, R_WRIST], [L_SHOULDER, L_ELBOW, L_WRIST]
+SEEN = ("R_arm_seen", "L_arm_seen", "R_hand_seen", "L_hand_seen")
 
 
 class Tee:
@@ -271,7 +274,8 @@ def write_angles(path, A, cl):
 def write_quality(path, cl, pts2d, err, used, xyz):
     """Per frame: what each camera saw and its reprojection error. Returns the arrays too."""
     seen = np.isfinite(pts2d[..., 0])
-    q = {"arms_seen": seen[:, :, ARMS].all(2), "R_hand_seen": seen[:, :, RIGHT_HAND].any(2),
+    q = {"arms_seen": seen[:, :, ARMS].all(2), "R_arm_seen": seen[:, :, R_ARM].all(2),
+         "L_arm_seen": seen[:, :, L_ARM].all(2), "R_hand_seen": seen[:, :, RIGHT_HAND].any(2),
          "L_hand_seen": seen[:, :, LEFT_HAND].any(2)}
     e = np.where(used, err, np.nan)
     with np.errstate(all="ignore"):
@@ -282,20 +286,22 @@ def write_quality(path, cl, pts2d, err, used, xyz):
             q["R_hand_err"] = np.nanmedian(e[:, :, RIGHT_HAND], axis=2)
             q["L_hand_err"] = np.nanmedian(e[:, :, LEFT_HAND], axis=2)
     q["arms_3d"] = np.isfinite(xyz[:, ARMS]).all(-1).all(1)
+    q["R_arm_3d"] = np.isfinite(xyz[:, R_ARM]).all(-1).all(1)
+    q["L_arm_3d"] = np.isfinite(xyz[:, L_ARM]).all(-1).all(1)
     q["R_hand_3d"] = np.isfinite(xyz[:, RIGHT_HAND]).all(-1).mean(1) > 0.5
     q["L_hand_3d"] = np.isfinite(xyz[:, LEFT_HAND]).all(-1).mean(1) > 0.5
     labels = cl["labels"]
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["frame", "seconds"] + [f"{lb}_{k}" for lb in labels for k in ("arms_seen", "R_hand_seen", "L_hand_seen")]
+        w.writerow(["frame", "seconds"] + [f"{lb}_{k}" for lb in labels for k in SEEN]
                    + [f"{lb}_{k}_px" for lb in labels for k in ("arms_err", "R_hand_err", "L_hand_err")]
-                   + ["arms_3d", "R_hand_3d", "L_hand_3d"])
+                   + ["R_arm_3d", "L_arm_3d", "R_hand_3d", "L_hand_3d"])
         for i in range(len(cl["keep"])):
             row = [i, f"{cl['seconds'][i]:.3f}"]
-            row += [int(q[k][c, i]) for c in range(len(labels)) for k in ("arms_seen", "R_hand_seen", "L_hand_seen")]
+            row += [int(q[k][c, i]) for c in range(len(labels)) for k in SEEN]
             row += ["" if not np.isfinite(q[k][c, i]) else f"{q[k][c, i]:.1f}" for c in range(len(labels))
                     for k in ("arms_err", "R_hand_err", "L_hand_err")]
-            row += [int(q["arms_3d"][i]), int(q["R_hand_3d"][i]), int(q["L_hand_3d"][i])]
+            row += [int(q["R_arm_3d"][i]), int(q["L_arm_3d"][i]), int(q["R_hand_3d"][i]), int(q["L_hand_3d"][i])]
             w.writerow(row)
     return q
 
@@ -317,8 +323,10 @@ def summarize(recording, out, cl, cams, cal_path, kp_info, c2d, info, sugg, A, A
          "",
          "How often each camera saw it (2D, after dropping unsure points):",
          "                    " + "".join(f"{lb:>9s}" for lb in labels) + "  2+ cameras",
-         "  arms (all 6 pts) " + "".join(f"{coverage(q['arms_seen'][c]):>9s}" for c in range(n_cams))
-         + f"  {coverage(two_plus(q['arms_seen']))}",
+         "  right arm        " + "".join(f"{coverage(q['R_arm_seen'][c]):>9s}" for c in range(n_cams))
+         + f"  {coverage(two_plus(q['R_arm_seen']))}",
+         "  left arm         " + "".join(f"{coverage(q['L_arm_seen'][c]):>9s}" for c in range(n_cams))
+         + f"  {coverage(two_plus(q['L_arm_seen']))}",
          "  right hand       " + "".join(f"{coverage(q['R_hand_seen'][c]):>9s}" for c in range(n_cams))
          + f"  {coverage(two_plus(q['R_hand_seen']))}",
          "  left hand        " + "".join(f"{coverage(q['L_hand_seen'][c]):>9s}" for c in range(n_cams))
@@ -352,7 +360,9 @@ def summarize(recording, out, cl, cams, cal_path, kp_info, c2d, info, sugg, A, A
           f"Winter's residual analysis suggests {sugg['arms']} Hz (arms), {sugg['hands']} Hz (hands).",
           "",
           "3D coverage after cleaning (share of frames):",
-          f"  arms {coverage(q['arms_3d'])}   right hand {coverage(q['R_hand_3d'])}   left hand {coverage(q['L_hand_3d'])}",
+          f"  right arm {coverage(q['R_arm_3d'])}   left arm {coverage(q['L_arm_3d'])}   "
+          f"right hand {coverage(q['R_hand_3d'])}   left hand {coverage(q['L_hand_3d'])}",
+          "  (an arm = shoulder, elbow and wrist all known)",
           "",
           "Jitter: median frame-to-frame wobble beyond smooth movement, before -> after filtering:"]
     for c, unit in (("R_elbow_flexion_deg", "deg"), ("L_elbow_flexion_deg", "deg"), ("R_wrist_flexion_deg", "deg"),
@@ -363,12 +373,12 @@ def summarize(recording, out, cl, cams, cal_path, kp_info, c2d, info, sugg, A, A
         jf = ang.jitter(np.linalg.norm(np.diff(xyz[:, p], axis=0), axis=1)) if np.isfinite(xyz[:, p]).any() else np.nan
         L.append(f"  {name:24s} {jr:6.2f} -> {jf:5.2f} mm")
     seg_raw, seg = flt.segment_lengths(xyz_raw), flt.segment_lengths(xyz)
-    L += ["", "Segment lengths: median, and SD before -> after filtering (real bones don't change length,",
-          "so the SD is mostly tracking noise):"]
+    L += ["", "Segment lengths: median, and spread (robust SD) before -> after cleaning and filtering. Real",
+          "bones don't change length, so the spread is mostly tracking error:"]
     for name in seg:
         m, sd, k = seg[name]
         if k >= 10:
-            L.append(f"  {name:30s} {m:5.0f} mm   SD {seg_raw[name][1]:5.1f} -> {sd:4.1f} mm")
+            L.append(f"  {name:30s} {m:5.0f} mm   spread {seg_raw[name][1]:5.1f} -> {sd:4.1f} mm")
     L += ["", "Ranges (5th-95th percentile):"]
     for c, unit in (("elbow_flexion_deg", "deg"), ("shoulder_elevation_deg", "deg"), ("wrist_flexion_deg", "deg"),
                     ("grip_aperture_mm", "mm"), ("hand_closure_deg", "deg")):

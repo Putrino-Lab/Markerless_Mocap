@@ -110,4 +110,4 @@ It takes a few seconds and needs no 3D. It reports one of:
 
 - **Reprojection error**: take a 3D point, project it back into a camera, measure how far it lands from where MediaPipe put it. Under about 5 px is good. With two cameras, a bad calibration and a bad detection look the same, so compare calibrations on the same 2D points.
 - **Jitter**: how much a value wobbles from frame to frame beyond smooth movement. Filtering should cut it to a half or less.
-- **Segment-length SD**: real bones don't change length, so how much the upper arm "changes length" is a direct measure of tracking noise. Low-pass filtering barely changes it: most of it is slow error in where MediaPipe puts the elbow and shoulder, not frame-to-frame jitter. That's what a fitted body model (inverse kinematics, OpenSim) fixes next.
+- **Segment-length spread**: real bones don't change length, so how much the upper arm "changes length" is a direct measure of tracking noise. Low-pass filtering barely changes it: most of it is slow error in where MediaPipe puts the elbow and shoulder, not frame-to-frame jitter. That's what a fitted body model (inverse kinematics, OpenSim) fixes next.
