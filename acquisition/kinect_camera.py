@@ -26,6 +26,12 @@ from cameras import label_for
 RESOLUTIONS = {(1280, 720): "RES_720P", (1920, 1080): "RES_1080P", (2560, 1440): "RES_1440P",
                (3840, 2160): "RES_2160P"}
 RATES = {5: "FPS_5", 15: "FPS_15", 30: "FPS_30"}
+OPEN_HELP = ("The Azure Kinect was found but couldn't be opened. In order:\n"
+             "  1. Close Azure Kinect Viewer (check Task Manager for k4aviewer.exe): only one program can use it.\n"
+             "  2. Unplug its power and USB for 10 s; plug in the power first, wait for the light, then the USB.\n"
+             "  3. Try a different USB 3 port on the laptop itself (some USB controllers don't work with it).\n"
+             "  4. If Azure Kinect Viewer can't open it either, it's the port, cable or driver, not this script.\n"
+             "To record without it now, add --no-kinect.")
 
 
 def count():
@@ -60,7 +66,10 @@ class KinectCamera(CameraBase):
                                 wired_sync_mode=WiredSyncMode.SUBORDINATE if follow else WiredSyncMode.STANDALONE,
                                 subordinate_delay_off_master_usec=int(sync.get("subordinate_delay_us") or 0)),
                          device_id=device_id)
-        self.k4a.open()
+        try:
+            self.k4a.open()
+        except pyk4a.K4AException:
+            raise SystemExit(OPEN_HELP)
         serial = self.k4a.serial
         super().__init__(serial, label_for(serial), "Azure Kinect DK")
         self.sync_mode = "SUBORDINATE" if follow else "STANDALONE"

@@ -119,7 +119,7 @@ For `fma-ue`, run the same three commands with `fma-ue` in place of `arat`. If t
 
 | Problem | What to do |
 |---|---|
-| The Kinect isn't found or fails to start | Add `--no-kinect` to every `record_session` command and carry on with the two Femtos |
+| The Kinect is found but "couldn't be opened" | Close Azure Kinect Viewer (Task Manager: `k4aviewer.exe`); unplug its power and USB for 10 s, power first; try another USB 3 port on the laptop. If the Viewer can't open it either, it's the port, cable or driver. With the participant waiting: add `--no-kinect` to every `record_session` command and carry on with the two Femtos |
 | A Femto is missing, or "USB device not recognized" | Unplug its power and USB for 60 s, plug the power back in first, wait a minute, then plug in the USB ([troubleshooting.md](troubleshooting.md)) |
 | `check_session`: under 29 fps or dropped frames | Move that camera to a different USB port on the laptop before the next recording |
 | "No frames from camX" | That camera is open in a viewer, or its cable is loose |
