@@ -32,6 +32,7 @@ What you get, in <recording>\\processed\\ (or processed_60-120s\\ for a part):
                            and joint angles before and after filtering
     summary.txt            how well it tracked, what the cleaning removed, angle ranges, claps
     angles.csv             joint angles and hand measures per frame (opens in Excel)
+    points_3d.csv          the final 3D position of every point per frame, mm (Excel, pandas)
     quality.csv            per frame: what each camera saw, reprojection error per camera
     overview.png           the same over time
     points_3d.npy          final 3D points (frames, 75, 3) in mm, NaN where unknown
@@ -60,7 +61,7 @@ import detect_2d  # noqa: E402
 import filtering as flt  # noqa: E402
 import session_io  # noqa: E402
 import triangulate as tri  # noqa: E402
-from keypoints import ARMS, L_ELBOW, L_SHOULDER, L_WRIST, LEFT_HAND, R_ELBOW, R_SHOULDER, R_WRIST, RIGHT_HAND  # noqa: E402
+from keypoints import ARMS, L_ELBOW, L_SHOULDER, L_WRIST, LEFT_HAND, R_ELBOW, R_SHOULDER, R_WRIST, RIGHT_HAND, NAMES  # noqa: E402
 
 R_ARM, L_ARM = [R_SHOULDER, R_ELBOW, R_WRIST], [L_SHOULDER, L_ELBOW, L_WRIST]
 SEEN = ("R_arm_seen", "L_arm_seen", "R_hand_seen", "L_hand_seen")
@@ -228,6 +229,7 @@ def process(args):
         settings["cutoff_hand_hz"] = sugg["hands"] or args.hand_cutoff
     xyz, info = flt.clean_and_smooth(xyz_raw, err, used, fps, **settings)
     np.save(out / "points_3d.npy", xyz.astype(np.float32))
+    write_points(out / "points_3d.csv", xyz, cl)
     print(f"  dropped {info['dropped_reprojection']} points over {args.max_error:g} px, {info['dropped_spikes']} spikes; "
           f"filled {info['filled']}; filtered at {info['settings']['cutoff_body_hz']:g} Hz (body), "
           f"{info['settings']['cutoff_hand_hz']:g} Hz (hands)")
@@ -272,6 +274,16 @@ def write_angles(path, A, cl):
         for i in range(len(cl["keep"])):
             w.writerow([i, f"{cl['seconds'][i]:.3f}", cl["clock"][i]]
                        + ["" if not np.isfinite(A[c][i]) else f"{A[c][i]:.1f}" for c in ang.COLUMNS])
+
+
+def write_points(path, xyz, cl):
+    """One row per frame: time, then x, y, z in mm of every point (blank where unknown)."""
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["frame", "seconds", "clock_time"] + [f"{nm}_{ax}_mm" for nm in NAMES for ax in "xyz"])
+        for i in range(len(cl["keep"])):
+            w.writerow([i, f"{cl['seconds'][i]:.3f}", cl["clock"][i]]
+                       + ["" if not np.isfinite(v) else f"{v:.1f}" for v in xyz[i].ravel()])
 
 
 def write_quality(path, cl, pts2d, err, used, xyz):

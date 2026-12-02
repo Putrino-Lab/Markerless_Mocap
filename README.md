@@ -25,7 +25,9 @@ The goal is to measure arm, forearm and finger movement while a patient does the
  3D keypoints (triangulate.py) ── cleaning and jitter filtering (filtering.py) ── joint angles (angles.py)
     ▼
  viewer.html (videos with tracking, 3D skeleton you can turn, angles, quality timeline),
- summary.txt, angles.csv, demo.mp4          all run by processing/process_recording.py
+ summary.txt, angles.csv, points_3d.csv, demo.mp4
+                                         all run by processing/process_recording.py
+                                         (processing/process_all.py: every recording of a day)
 ```
 
 We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_works.md](docs/how_it_works.md) walks through every step: how MediaPipe is called, calibration, triangulation, filtering and angles, with the checks against FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why we moved away from FreeMoCap.

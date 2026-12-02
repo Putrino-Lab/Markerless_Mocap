@@ -47,6 +47,8 @@ MediaPipe is the slow part: about 2-4 frames per second per camera, with both ca
 
 To try things quickly, process part of a recording: `--start 60 --end 180` (seconds). The results go to `processed_60-180s\` instead of `processed\`.
 
+**A whole session day at once:** `python processing\process_all.py 2026-12-01` (or `latest`) processes every recording from that day with the day's calib-start calibration, skips calibration, test and already processed recordings, and lends the boxes from one recording's `regions.json` to the others, since the cameras didn't move. Calibrate the day first and draw the boxes for one recording. It ends with a table of each recording and how much of each arm it tracked, saved as `processing_<day>.csv` in the recordings folder. Other options (`--no-videos`, `--cutoff 6`) are passed on.
+
 ## 3. Look at the results
 
 In `<recording>\processed\`:
@@ -58,6 +60,7 @@ In `<recording>\processed\`:
 | `angles.csv` | Every angle, every frame; opens in Excel |
 | `quality.csv` | Every frame: what each camera saw, each camera's error |
 | `overview.png` | Angles, hand coverage and error over the whole recording |
+| `points_3d.csv` | The same final 3D points as a table: one row per frame, x, y, z in mm for every point; opens in Excel or pandas |
 | `points_3d.npy` | The final 3D points for analysis in Python (frames x 75 points x 3, mm) |
 
 For a video to show people: `python processing\make_demo_video.py "<recording>\processed" --start 60 --end 120` (or add `--demo` to `process_recording.py`).

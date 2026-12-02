@@ -26,7 +26,7 @@ Seated participant at the table, PT beside them. Layout ([camera_setup.md](camer
 
 - [ ] The camera on the PT's side: a little higher, and turned about 15° further to the front, so it looks over the PT's shoulder. **Nobody should sit or stand between a camera and the participant.**
 - [ ] Each camera: power supply first, then USB into a USB 3 port **on the laptop**, not a hub.
-- [ ] Aim with **Orbbec Viewer** (Femtos) and **Azure Kinect Viewer** (Kinect: depth off, colour 1080p MJPG 30 fps). Each picture should show the head and shoulders with room above for an arm raised overhead, the whole tabletop, and both hands at full reach. Then **close both viewers.**
+- [ ] Aim with **Orbbec Viewer** (Femtos) and **Azure Kinect Viewer** (Kinect: depth off, colour 1080p MJPG 30 fps). Each picture should show the head and shoulders with room above for an arm raised overhead, the whole tabletop, and both hands at full reach. Then **close both viewers.** To check all cameras side by side afterwards: `python acquisition\record_session.py --aim` (live preview, records nothing; press q when done).
 - [ ] Lock every tripod head and leg. Mark each tripod's feet with tape labelled with the camera's name.
 - [ ] Clear tall objects (laptop screens, boxes) from between the cameras and the table.
 - [ ] Laptop plugged in, Windows power mode **Best performance**, sleep off.
@@ -110,6 +110,8 @@ Then open `Documents\mocap-work\recordings\<date>_arat\processed\viewer.html` in
 
 For `fma-ue`, run the same three commands with `fma-ue` in place of `arat`. If the cameras didn't move between recordings, copy `regions.json` from the arat recording folder to the fma-ue one instead of drawing the boxes again.
 
+Or do every recording of the day in one go, after calibrating and drawing the boxes for one recording: `python processing\process_all.py latest`. Leave it running; it lists each recording's arm coverage at the end.
+
 ## 6. Data
 
 - [ ] Recordings and results stay on the laptop's own drive, then go to Mount Sinai-approved storage. Delete them from the laptop once the copy is checked.
@@ -122,6 +124,8 @@ For `fma-ue`, run the same three commands with `fma-ue` in place of `arat`. If t
 | The Kinect is found but "couldn't be opened" | Close Azure Kinect Viewer (Task Manager: `k4aviewer.exe`); unplug its power and USB for 10 s, power first; try another USB 3 port on the laptop. If the Viewer can't open it either, it's the port, cable or driver. With the participant waiting: add `--no-kinect` to every `record_session` command and carry on with the two Femtos |
 | A Femto is missing, or "USB device not recognized" | Unplug its power and USB for 60 s, plug the power back in first, wait a minute, then plug in the USB ([troubleshooting.md](troubleshooting.md)) |
 | `check_session`: under 29 fps or dropped frames | Move that camera to a different USB port on the laptop before the next recording |
+| The Kinect records at about 21 fps (a third of its frames missing), even on its own | Its automatic exposure is too long for the room's light. Fix it: `python acquisition\configure_sync.py standalone --kinect-exposure 16670`, then add light if its picture looks darker than the Femtos'. The setting stays for later sessions (`--kinect-exposure 0` undoes it) |
+| The Kinect isn't found at all, or only its microphones show up | It's only connecting at USB 2. Try another laptop port (it may work in only one of them; mark that port) and a USB-C to USB-C cable rated 10 Gbps |
 | "No frames from camX" | That camera is open in a viewer, or its cable is loose |
 | Calibration error over 2 px, or squares off by more than 1% | Record the calibration again, more slowly, and keep the board facing the cameras |
 | `summary.txt` errors far above 5 px | Run `check_tracking.py`: it says whether a camera followed someone else (draw the boxes again) or the calibration doesn't fit (use the other calibration) |

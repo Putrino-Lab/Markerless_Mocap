@@ -13,6 +13,7 @@ Run from the repo root in the Miniforge Prompt:
 Press q or Esc in the preview window to stop (Ctrl+C works too).
 
 Options:
+    --aim              live preview of every camera for aiming them; records nothing
     --seconds N        stop after N seconds (default: until you press q)
     --width/--height/--fps   colour mode, default 1920x1080 at 30 fps
     --no-kinect / --no-orbbec   leave one camera type out
@@ -139,6 +140,8 @@ def make_session_dir(out, label):
 
 
 def record(args):
+    if args.aim and args.no_preview:
+        raise SystemExit("--aim needs the preview window, so leave out --no-preview.")
     cameras, keep = find_cameras(args)
     if not cameras:
         raise SystemExit("No cameras found. Run acquisition\\check_devices.py, and close Orbbec Viewer and "
@@ -170,14 +173,18 @@ def record(args):
     session_dir, started_at, duration, stop_reason = None, None, 0.0, "finished"
     try:
         start = time.monotonic()
-        while time.monotonic() - start < args.warmup or any(c.latest is None for c in cameras):
-            if time.monotonic() - start > 15:
-                missing = ", ".join(c.label for c in cameras if c.latest is None)
-                raise SystemExit(f"No frames from {missing} after 15 s. Check power and cables, and close the "
-                                 "camera viewer programs.")
-            left = max(0, args.warmup - (time.monotonic() - start))
-            if show(cameras, f"Starting in {left:.0f} s", preview):
-                raise SystemExit("Stopped before recording started.")
+        while args.aim or time.monotonic() - start < args.warmup or any(c.latest is None for c in cameras):
+            missing = [c.label for c in cameras if c.latest is None]
+            if missing and time.monotonic() - start > 15:
+                raise SystemExit(f"No frames from {', '.join(missing)} after 15 s. Check power and cables, and "
+                                 "close the camera viewer programs.")
+            if args.aim:
+                text = "AIMING, nothing is recorded. Press q or Esc when done."
+            else:
+                text = f"Starting in {max(0, args.warmup - (time.monotonic() - start)):.0f} s"
+            if show(cameras, text, preview):
+                raise SystemExit("Aiming done. Nothing was recorded." if args.aim
+                                 else "Stopped before recording started.")
         for cam in cameras:
             cam.read_factory_intrinsics()
 
@@ -270,6 +277,7 @@ def main(argv=None):
     ap.add_argument("--warmup", type=float, default=3, help="seconds of streaming before recording starts")
     ap.add_argument("--out", default=str(DEFAULT_RECORDINGS_DIR), help="folder that holds the recording folders")
     ap.add_argument("--no-preview", action="store_true")
+    ap.add_argument("--aim", action="store_true", help="live preview of every camera for aiming; records nothing")
     ap.add_argument("--no-kinect", action="store_true")
     ap.add_argument("--no-orbbec", action="store_true")
     ap.add_argument("--simulate", type=int, default=0, help="record from N simulated cameras (testing)")
