@@ -403,10 +403,10 @@ def parse_calibrate(text, rc, cmd, state):
         odd = [c for c, z in heights if not 100 <= z <= 3000]
         if odd:
             status = worst(status, "check")
-            details.append("Camera heights above the table look wrong: the board may not have been flat at the "
+            details.append("Camera heights above the flat board look wrong: the board may not have been flat at the "
                            "time used. Change the 'board flat at' second and calibrate again.")
         elif heights:
-            details.append("Camera heights above the table: " + ", ".join(f"{c} {z:.0f} mm" for c, z in heights))
+            details.append("Camera heights above the flat board: " + ", ".join(f"{c} {z:.0f} mm" for c, z in heights))
     summary = f"{'Start' if which == 'calib-start' else 'End'} calibration: worst {err:.2f} px ({cam})"
     return verdict(status, summary, details, calibrated={which: status})
 

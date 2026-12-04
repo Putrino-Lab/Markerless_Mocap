@@ -97,7 +97,7 @@ It takes a few seconds and needs no 3D. It reports one of:
   python processing\pick_regions.py "<recording>"
   python processing\process_recording.py "<recording>" --calibration "<calibration>"
   ```
-  Make each box generous: head to hips, both arms at full reach, the table where the hands work.
+  Make each box generous: head to knees, both arms at full reach, and the table where the hands work, if there is one.
 - **The calibration doesn't fit**: both cameras follow the same body, but a camera was moved or turned after the board was recorded. The 3D can't be trusted with that calibration. Use a calibration recorded with the cameras exactly as they were; this is why the protocol records the board at the start and the end of every session.
 
 ## Settings worth knowing

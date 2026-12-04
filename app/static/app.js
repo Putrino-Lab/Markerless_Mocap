@@ -60,6 +60,9 @@ function beep() {
 
 // ------------------------------------------------------------------ what to do at each step
 function testName(t) { return P && P[t] ? P[t].name : t; }
+// The ARAT is done at a table; the FMA-UE isn't. A session with only the FMA-UE has no table.
+function hasTable() { return !!(S.session && P && S.session.tests.some((t) => P[t] && P[t].table)); }
+function flatPlace() { return hasTable() ? "on the table" : "on the seat of the empty chair (or the floor)"; }
 
 function instructions(step) {
   const id = step.id;
@@ -70,27 +73,27 @@ function instructions(step) {
     <li>Press <b>Start</b>. Every camera should be listed. A warning about USB 2 or a camera that won't open is shown here.</li></ol>`;
   if (id === "aim") return `
     <ol><li>Press <b>Start</b>. A window opens with every camera's picture. Nothing is recorded.</li>
-    <li>Move the tripods until every picture shows the participant's head and shoulders with room above for a raised arm, the whole table, and both hands at full reach.</li>
+    <li>Move the tripods until every picture shows the participant's head and shoulders with room above for a raised arm, ${hasTable() ? "the whole table" : "the lap"}, and both hands at full reach forward and out to the side.</li>
     <li>Lock the tripods and don't move them again until after the end calibration.</li>
     <li>Press <b>Close live view</b> here, or q in the camera window.</li></ol>`;
   if (id === "calib-start" || id === "calib-end") return `
     <ol><li>Have the ChArUco board ready. Press <b>Start</b>: recording starts after a 3-second countdown and lasts ${cal} seconds (${mmss(cal)}).</li>
-    <li>Move the board <b>slowly</b> through the space where the hands will be: near and far, high and low, down to the table top. Tilt it up, down and sideways, printed side toward the cameras.</li>
-    <li>At ${flat - 2} seconds the app beeps and says so: <b>lay the board flat on the table</b> where a camera can see it and leave it there until the end.</li></ol>
+    <li>Move the board <b>slowly</b> through the space where the hands will be: near and far, high and low, down to ${hasTable() ? "the table top" : "lap height"}. Tilt it up, down and sideways, printed side toward the cameras.</li>
+    <li>At ${flat - 2} seconds the app beeps and says so: <b>lay the board flat ${flatPlace()}</b> where a camera can see it and leave it there until the end.</li></ol>
     ${id === "calib-end" ? "<p class='hint'>The cameras must not have moved since the start calibration.</p>" : ""}`;
   if (step.test) {
     const p = P[step.test];
     return `<p><b>${esc(p.long_name)}</b>, about ${esc(p.minutes)} minutes.</p>
       <ul>${p.setup.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>
       <ol><li>Sleeves above the elbows, no watch.</li>
-      <li>Press <b>Start</b>. When the timer runs: <b>one clap</b> in front of the chest, then 3 seconds with both arms resting on the table.</li>
+      <li>Press <b>Start</b>. When the timer runs: <b>one clap</b> in front of the chest, then 3 seconds with ${esc(p.start_pose)}.</li>
       <li>As each item starts, click it in the list, or press <b>Next item</b> (space bar). Use <b>Break</b> for pauses and instructions. Skipped items can stay unmarked.</li>
       <li>Press <b>Stop recording</b> when the test is finished.</li></ol>`;
   }
   if (id === "calibrate") return `<p>Works out where every camera is from the calibration recordings. About 10-20 minutes; nothing to do. Leave the laptop plugged in.</p>
-    <p class="hint">The start calibration also sets the table as the floor, using the second the board lay flat (shown on the start calibration step).</p>`;
+    <p class="hint">The start calibration also sets ${hasTable() ? "the table" : "the surface the board lay on"} as the floor, using the second the board lay flat (shown on the start calibration step).</p>`;
   if (id === "regions") return `<ol><li>Press <b>Start</b>. A window opens for each camera in turn.</li>
-    <li>Drag a <b>generous box</b> around the participant: head to hips, both arms at full reach, and the table where the hands work.</li>
+    <li>Drag a <b>generous box</b> around the participant: head to knees, both arms at full reach (forward, sideways and overhead)${hasTable() ? ", and the table where the hands work" : ""}.</li>
     <li>Press <b>Enter</b> for each camera. The same boxes are used for every test in this session.</li></ol>
     <p class="hint">This stops MediaPipe from following the PT or anyone else in the picture.</p>`;
   if (id === "process") return `<p>Finds the body and hands in every camera with MediaPipe, combines the cameras into 3D, cleans it and works out the joint angles, for each test.</p>
@@ -251,7 +254,7 @@ function calibrationHTML(job) {
   if (flatNow && !beeped.has(job.step + job.recording_folder)) { beeped.add(job.step + job.recording_folder); beep(); }
   return `<div class="timer">${mmss(t)} <span class="hint">of ${mmss(cal)}</span></div>
     <div class="bar"><div style="width:${Math.min(100, (100 * t) / cal)}%"></div></div>
-    ${flatNow ? `<div class="cue flat">Lay the board FLAT on the table now and leave it there.</div>`
+    ${flatNow ? `<div class="cue flat">Lay the board FLAT ${flatPlace()} now and leave it there.</div>`
       : `<div class="cue">Move the board slowly: near and far, high and low, tilting it, printed side to the cameras.</div>`}
     <button data-stop>Stop early</button>`;
 }

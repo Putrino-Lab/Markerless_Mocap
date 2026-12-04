@@ -18,7 +18,7 @@ Commands go in the **Miniforge Prompt**, from the repository folder. Every comma
 
 ## 1. Set up the room (about 15 minutes, before the participant arrives)
 
-Seated participant at the table, PT beside them. Layout ([camera_setup.md](camera_setup.md) explains why):
+Seated participant, PT beside them; at a table for the ARAT, no table for the FMA-UE. Layout ([camera_setup.md](camera_setup.md) explains why):
 
 | Camera | Where | Height and aim |
 |---|---|---|
@@ -49,7 +49,7 @@ python acquisition\record_session.py --label calib-start --seconds 60
 python acquisition\check_session.py latest
 ```
 - [ ] **For 55 seconds:** move the board slowly through the space where the arms and hands will be (above the table, near the participant's chest, out to full reach). Tilt it in every direction and keep it facing the cameras. Slowly matters: the cameras aren't hardware-synced yet.
-- [ ] **For the last 5 seconds:** lay it flat on the table where at least one camera sees it. Note the second it went flat (for example 56).
+- [ ] **For the last 5 seconds:** lay it flat on the table where at least one camera sees it (no table, as for an FMA-UE-only session: on the seat of the empty chair or the floor). Note the second it went flat (for example 56).
 - [ ] `check_session` ends with **Overall: OK** (about 30 fps per camera, no dropped frames).
 - [ ] **From now on, don't touch the cameras or tripods.**
 
@@ -60,7 +60,7 @@ Participant seated, sleeves above the elbows, no watch or bracelets.
 ```bat
 python acquisition\record_session.py --label arat
 ```
-- [ ] At the start: **one clap** in front of the chest, then **3 seconds with both arms resting on the table**.
+- [ ] At the start: **one clap** in front of the chest, then **3 seconds with both arms at rest**: hands palms down on the table for the ARAT, hands on the thighs for the FMA-UE.
 - [ ] Write down the clock time when each item starts (the recording keeps the laptop's clock).
 - [ ] Press **q** in the preview window to stop. Wait for "Saved".
 
@@ -104,7 +104,7 @@ python processing\pick_regions.py arat
 python processing\process_recording.py arat --calibration calib-start
 python processing\check_tracking.py arat
 ```
-- [ ] **`pick_regions`:** for each camera, drag a generous box around the participant (head to hips, both arms at full reach, the table where the hands work), then press Enter. It keeps MediaPipe from following the PT.
+- [ ] **`pick_regions`:** for each camera, drag a generous box around the participant (head to knees, both arms at full reach, and the table where the hands work, if there is one), then press Enter. It keeps MediaPipe from following the PT.
 - [ ] **`process_recording`:** MediaPipe takes roughly 1–1.5 hours for 10 minutes of three cameras. If the window closes, run the same command again and it carries on.
 - [ ] **`check_tracking`:** should say the cameras agree with each other and with the calibration most of the time.
 

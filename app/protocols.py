@@ -18,6 +18,8 @@ ARAT = {
     "name": "ARAT",
     "long_name": "Action Research Arm Test",
     "minutes": "5-15",
+    "table": True,
+    "start_pose": "both hands resting palms down on the table",
     "setup": [
         "ARAT kit on the table, with the shelf 37 cm above the table top, all of it in every camera's view.",
         "Participant on a chair without armrests, feet on the floor.",
@@ -52,8 +54,11 @@ FMA_UE = {
     "name": "FMA-UE",
     "long_name": "Fugl-Meyer Assessment, upper extremity",
     "minutes": "20-30",
+    "table": False,
+    "start_pose": "both hands resting on the thighs",
     "setup": [
-        "Participant on a chair without armrests, in the middle of every camera's view.",
+        "No table. Participant on a chair without armrests, feet on the floor, in the middle of every camera's view.",
+        "Keep the space in front of and beside the participant clear: the arm reaches forward, out to the side and overhead.",
         "The examiner sits or stands to the side so they don't block any camera, especially during the hand items.",
         "Set the arm being tested below.",
     ],
@@ -107,5 +112,6 @@ def item(test, item_id):
 def for_page():
     """The tests and their items in the shape the web page uses."""
     return {k: dict(name=p["name"], long_name=p["long_name"], minutes=p["minutes"], setup=p["setup"],
+                    table=p["table"], start_pose=p["start_pose"],
                     items=[dict(id=i, section=s, name=n) for i, s, n in p["items"]])
             for k, p in PROTOCOLS.items()}
