@@ -109,3 +109,16 @@ def test_register_labels(tmp_path):
     assert cameras.register("B", "Azure Kinect DK", cfg) == "cam2"          # registering twice changes nothing
     assert cameras.label_for("B", cfg) == "cam2"
     assert cameras.label_for("C", cfg) == "cam-C"
+
+
+def test_stop_file_ends_recording(tmp_path):
+    """The app's Stop button creates a file; the recording ends cleanly and is saved."""
+    import threading
+    import time
+    stop = tmp_path / "stop"
+    threading.Thread(target=lambda: (time.sleep(1.5), stop.write_text("stop")), daemon=True).start()
+    session = record_session.main(["--simulate", "2", "--warmup", "0.3", "--no-preview", "--label", "task",
+                                   "--out", str(tmp_path / "rec"), "--stop-file", str(stop)])
+    meta = json.loads((session / "session.json").read_text())
+    assert meta["stop_reason"] == "stopped from the app"
+    assert all(c["frames_written"] > 10 for c in meta["cameras"])

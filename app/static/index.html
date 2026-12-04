@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mocap session</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body data-token="{{TOKEN}}">
+<header>
+  <div class="brand">Mocap session</div>
+  <div id="session-chip"></div>
+  <div class="header-actions">
+    <button class="ghost" id="btn-guide" type="button">How this works</button>
+    <button class="ghost" id="btn-switch" type="button" hidden>Switch session</button>
+  </div>
+</header>
+<div id="practice" hidden>Practice mode: pretend cameras. Nothing here is real data.</div>
+<main>
+  <section id="start" hidden></section>
+  <section id="work" hidden>
+    <div id="steps"></div>
+    <aside id="panel"></aside>
+  </section>
+</main>
+<footer id="footer"></footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -18,6 +18,7 @@ Options:
     --width/--height/--fps   colour mode, default 1920x1080 at 30 fps
     --no-kinect / --no-orbbec   leave one camera type out
     --simulate N       N pretend cameras, for testing without hardware
+    --stop-file PATH   stop cleanly when this file appears (the app's Stop button)
     --list-profiles    show each Orbbec camera's colour modes
     --trigger auto     hardware sync from the Arduino trigger box (or --trigger COM5).
                        Set the cameras to follow it first: configure_sync.py arduino.
@@ -132,6 +133,11 @@ def show(cameras, text, enabled):
     return (cv2.waitKey(30) & 0xFF) in (ord("q"), 27)
 
 
+def stop_requested(args):
+    """True once the file named by --stop-file exists (the app's Stop button creates it)."""
+    return bool(args.stop_file) and Path(args.stop_file).exists()
+
+
 def make_session_dir(out, label):
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     session_dir = Path(out) / f"{stamp}_{label}"
@@ -182,7 +188,7 @@ def record(args):
                 text = "AIMING, nothing is recorded. Press q or Esc when done."
             else:
                 text = f"Starting in {max(0, args.warmup - (time.monotonic() - start)):.0f} s"
-            if show(cameras, text, preview):
+            if show(cameras, text, preview) or stop_requested(args):
                 raise SystemExit("Aiming done. Nothing was recorded." if args.aim
                                  else "Stopped before recording started.")
         for cam in cameras:
@@ -213,6 +219,9 @@ def record(args):
                 if backlog > 30:
                     text += f"  WARNING: disk falling behind ({backlog} frames waiting)"
                 if show(cameras, text, preview):
+                    break
+                if stop_requested(args):
+                    stop_reason = "stopped from the app"
                     break
         except KeyboardInterrupt:
             stop_reason = "stopped with Ctrl+C"
@@ -280,6 +289,7 @@ def main(argv=None):
     ap.add_argument("--aim", action="store_true", help="live preview of every camera for aiming; records nothing")
     ap.add_argument("--no-kinect", action="store_true")
     ap.add_argument("--no-orbbec", action="store_true")
+    ap.add_argument("--stop-file", help="stop cleanly as soon as this file exists (used by the app's Stop button)")
     ap.add_argument("--simulate", type=int, default=0, help="record from N simulated cameras (testing)")
     ap.add_argument("--allow-removable", action="store_true", help="allow recording to a flash drive")
     ap.add_argument("--list-profiles", action="store_true")

@@ -208,6 +208,7 @@ def check(processed, min_conf=0.7):
     (processed / "tracking_check.txt").write_text(report + "\n", encoding="utf-8")
     print(report)
     print(f"Saved {processed / 'tracking_check.txt'}")
+    print("Overall:", "OK" if verdicts and all(v == "ok" for v in verdicts) else "CHECK the camera pairs above")
     return verdicts
 
 

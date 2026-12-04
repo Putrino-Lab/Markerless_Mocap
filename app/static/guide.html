@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the mocap app works</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  main { max-width: 860px; }
+  .card p, .card li { line-height: 1.6; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; color: var(--muted); }
+  code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 14px; }
+</style>
+</head>
+<body>
+<header><div class="brand">How the mocap app works</div></header>
+<main>
+<div class="card">
+  <h2>What it does</h2>
+  <p>The app records a participant's ARAT and Fugl-Meyer (FMA-UE) assessments with three cameras, then turns the videos into 3D movement of the arms and hands. Every step has a button. Work down the list from top to bottom. After each step, its card turns green (fine), amber (fine, but read the note) or red (redo it).</p>
+  <p>Everything is saved as you go. If the app or the laptop closes, open the app again, pick the session under <b>Carry on with a recent session</b>, and continue from the first step that isn't green.</p>
+</div>
+
+<div class="card">
+  <h2>Opening it</h2>
+  <ol>
+    <li>Double-click <b>Start Mocap</b> (on the desktop, or <code>Start Mocap.bat</code> in the Markerless_Mocap folder in Documents).</li>
+    <li>A black window opens, then this page in the browser. <b>Keep the black window open</b> the whole time; closing it closes the app.</li>
+    <li>If you close the browser tab by mistake, double-click Start Mocap again: it reopens the page and nothing is lost.</li>
+  </ol>
+  <p><b>To practise</b> without cameras or a participant, double-click <b>Practice Mocap</b>. It uses pretend cameras so you can try the recording and item buttons.</p>
+</div>
+
+<div class="card">
+  <h2>Starting a session</h2>
+  <ul>
+    <li><b>Study ID</b>: the participant's study ID only, for example <code>P001</code>. Never a name or MRN: the recordings are named with it.</li>
+    <li><b>Visit</b>: 1 for the first visit, 2 for the next, and so on.</li>
+    <li><b>Tests</b>: tick ARAT, FMA-UE or both. Each test gets its own recording.</li>
+  </ul>
+</div>
+
+<div class="card">
+  <h2>The steps</h2>
+  <h3>Before the participant arrives</h3>
+  <ol>
+    <li><b>Check the cameras.</b> Each camera's power first, then its USB cable straight into the laptop. Every camera should be listed.</li>
+    <li><b>Aim the cameras.</b> A live view opens. Each picture should show the head and shoulders with room above a raised arm, the whole table, and both hands at full reach. Lock the tripods and don't touch them again until after the end calibration.</li>
+  </ol>
+  <h3>With the participant</h3>
+  <ol start="3">
+    <li><b>Start calibration</b> (1 minute 30 seconds). Move the ChArUco board slowly through the space where the hands will be, tilting it, printed side toward the cameras. When the app beeps and says so, lay it flat on the table until the end.</li>
+    <li><b>Record the ARAT</b> and/or <b>Record the FMA-UE</b>. See below.</li>
+    <li><b>End calibration.</b> The same as the start calibration, with the cameras untouched.</li>
+  </ol>
+  <h3>After the session (the participant can leave)</h3>
+  <ol start="6">
+    <li><b>Calibrate the cameras</b> (10-20 minutes, nothing to do).</li>
+    <li><b>Draw boxes around the participant.</b> For each camera, drag a generous box around the participant (head to hips, both arms at full reach, the table where the hands work) and press Enter. This stops the tracking from following the PT.</li>
+    <li><b>Process the recordings.</b> About 1-1.5 hours per 10 minutes of recording. Keep the laptop plugged in and awake. If it stops, press Start again; it carries on.</li>
+    <li><b>See the results.</b> Opens the viewer (videos with tracking, the 3D skeleton, the joint angles) and the summaries.</li>
+  </ol>
+</div>
+
+<div class="card">
+  <h2>Recording a test: ARAT and FMA-UE</h2>
+  <p>Both tests are recorded the same way, but each has its own list of items:</p>
+  <ul>
+    <li><span class="tag arat">ARAT</span> 19 items: grasp (6), grip (4), pinch (6), gross movement (3). Hands start and finish each item palms down on the table; for gross movement, hands on the lap.</li>
+    <li><span class="tag fma-ue">FMA-UE</span> the motor items A-D: upper extremity (reflexes, synergies, movements), wrist, hand (mass flexion and extension, grasps a-e), and finger to nose; then sensation, passive motion and joint pain (H-J) as one mark each.</li>
+  </ul>
+  <ol>
+    <li>Sleeves above the elbows, no watch.</li>
+    <li>Press <b>Start</b>. When the timer runs: one clap in front of the chest, then 3 seconds with both arms resting on the table.</li>
+    <li>Set <b>Arm being tested</b> (left, right or both) before the first item. If the other arm is tested in the same recording, switch it when that arm begins: the list starts again for that arm.</li>
+    <li>As each item <b>starts</b>, click it in the list, or press <b>Next item</b> (or the space bar). The time is saved next to it.</li>
+    <li>Skipped items (the ARAT's scoring rules often skip some) can stay unmarked. Click any item to mark it, in any order.</li>
+    <li>Use <b>Break</b> for pauses, instructions or setting up the next item, and <b>Undo</b> for a wrong click.</li>
+    <li>Press <b>Stop recording</b> when the test is finished. The app checks the recording straight away.</li>
+  </ol>
+  <p class="hint">The item times are saved as <code>item_marks.csv</code> in the recording's folder, so each item's movement can be analysed on its own later.</p>
+</div>
+
+<div class="card">
+  <h2>If something goes wrong</h2>
+  <table>
+    <tr><th>What you see</th><th>What to do</th></tr>
+    <tr><td>A camera isn't listed</td><td>Unplug its USB and power for 10 seconds; plug the power in first, then the USB, straight into the laptop. Close Orbbec Viewer and Azure Kinect Viewer. Check the cameras again.</td></tr>
+    <tr><td>"Not on USB 3"</td><td>Plug that camera into a different port on the laptop itself, not a hub.</td></tr>
+    <tr><td>A recording's check is red (too many dropped frames)</td><td>Record it again. If it happens again, the Kinect may need its fixed exposure set; see <i>docs/session_day.md</i>, Troubleshooting.</td></tr>
+    <tr><td>Calibration is red</td><td>The board wasn't seen well enough: record that calibration again, moving the board more slowly through more of the space.</td></tr>
+    <tr><td>Calibration amber: "moved during the session"</td><td>A camera was bumped. The results still work; mention it in your notes.</td></tr>
+    <tr><td>Calibration amber: "heights look wrong"</td><td>Change "Board lay flat at" on the start calibration step to the second the board was flat, and calibrate again.</td></tr>
+    <tr><td>The live view or a box window won't close</td><td>Click on that window and press q (live view) or Enter (boxes).</td></tr>
+    <tr><td>The page says it lost contact</td><td>The black window was closed. Double-click Start Mocap again and carry on.</td></tr>
+  </table>
+</div>
+
+<div class="card">
+  <h2>Where everything is kept</h2>
+  <ul>
+    <li>Recordings and results: <code>Documents\mocap-work\recordings</code>, one folder per recording, named date_time_studyID-visit_test.</li>
+    <li>Session progress and a full log of every command: <code>Documents\mocap-work\sessions</code>.</li>
+    <li>Recordings contain participant video. They stay on this laptop or approved storage only: never a personal device, a personal cloud account, email, or an AI tool.</li>
+  </ul>
+</div>
+</main>
+</body>
+</html>
