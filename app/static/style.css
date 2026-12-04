@@ -22,6 +22,9 @@ button.danger { background: var(--problem); border-color: var(--problem); color:
 button.ghost { background: transparent; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 button.big { font-size: 20px; padding: 14px 20px; }
+button.small { font-size: 14px; padding: 4px 10px; }
+.add-test { display: flex; gap: 10px; align-items: center; margin: 0 0 10px 4px; }
+.add-test .hint { margin: 0; }
 input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; margin-bottom: 16px; }
 h2 { font-size: 20px; margin: 0 0 12px; font-weight: 600; }
@@ -86,3 +89,4 @@ footer { text-align: center; color: var(--muted); font-size: 13px; padding: 10px
 footer button { font-size: 13px; padding: 4px 10px; }
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80vw; }
 #toast.show { opacity: 1; }
+.tests .hint { margin: 0; display: inline; }

@@ -85,6 +85,27 @@ def new_session(settings, study_id, visit, tests, operator=""):
     return state
 
 
+def set_test(settings, state, test, include):
+    """Add a test to the session (the ARAT is optional and often added on the day), or take
+    out one that hasn't been recorded."""
+    if test not in protocols.PROTOCOLS:
+        raise ValueError(f"No test called {test}.")
+    name = protocols.PROTOCOLS[test]["name"]
+    if include:
+        if test not in state["tests"]:
+            state["tests"].append(test)
+            state["arm"].setdefault(test, "")
+    elif test in state["tests"]:
+        if test in state["recordings"]:
+            raise ValueError(f"The {name} is already recorded, so it stays in this session.")
+        if len(state["tests"]) == 1:
+            raise ValueError("A session needs at least one test.")
+        state["tests"].remove(test)
+        state["steps"].pop(f"record-{test}", None)
+    save(settings, state)
+    return state
+
+
 def load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 

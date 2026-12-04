@@ -49,7 +49,9 @@ error is green and 1.5-2 px amber; under 1% dropped frames is green.
 ## ARAT and FMA-UE
 
 Each test is its own recording (`..._arat`, `..._fma-ue`) with its own item list
-(`app/protocols.py`):
+(`app/protocols.py`). The FMA-UE is ticked by default and the ARAT is optional: tick it on the
+start screen, or press **+ Add the ARAT** in the step list during the session. A test that
+hasn't been recorded can be taken out again from its step.
 
 - **ARAT**: the 19 items of the standardized test (Yozbatiran et al. 2008): grasp 6, grip 4,
   pinch 6, gross movement 3.

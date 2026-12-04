@@ -258,6 +258,12 @@ class App:
                 ses.write_marks(self.state, test, job.recording_folder)
                 self._log(f"[mark removed] {m['item']}")
 
+    def set_test(self, test, include):
+        with self.lock:
+            self._idle()
+            ses.set_test(self.settings, self.state, test, bool(include))
+            self._log(f"[{'added' if include else 'removed'} test] {test}")
+
     def set_arm(self, test, arm):
         with self.lock:
             if arm not in ("left", "right", "both", ""):
@@ -374,6 +380,8 @@ def make_handler(app, port):
                     app.mark(body["test"], body["item"])
                 elif action == "undo_mark":
                     app.undo_mark(body["test"])
+                elif action == "test":
+                    app.set_test(body["test"], body.get("include", True))
                 elif action == "arm":
                     app.set_arm(body["test"], body["arm"])
                 elif action == "floor":

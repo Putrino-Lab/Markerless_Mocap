@@ -149,9 +149,10 @@ function renderStart() {
       <div class="form-row"><label for="f-visit">Visit</label><input id="f-visit" type="number" min="1" value="1" style="width:100px"></div>
       <div class="form-row"><label>Tests to record</label>
         <div class="tests">
-          <label><input type="checkbox" name="f-test" value="arat" checked> <span class="tag arat">ARAT</span> Action Research Arm Test</label>
           <label><input type="checkbox" name="f-test" value="fma-ue" checked> <span class="tag fma-ue">FMA-UE</span> Fugl-Meyer Assessment, upper extremity</label>
-        </div></div>
+          <label><input type="checkbox" name="f-test" value="arat"> <span class="tag arat">ARAT</span> Action Research Arm Test <span class="hint">(optional)</span></label>
+        </div>
+        <div class="hint">You can add the ARAT later in the session too.</div></div>
       <div class="form-row"><label for="f-op">Your initials</label><input id="f-op" maxlength="12" style="width:120px"></div>
       <button class="primary big" id="f-go" type="button">Start session</button>
     </div>
@@ -174,6 +175,12 @@ function renderSteps() {
   for (const st of S.steps) {
     n++;
     if (st.phase !== phase) { phase = st.phase; html += `<div class="phase">${PHASES[phase]}</div>`; }
+    if (st.id === "calib-end") {                       // optional tests not in this session
+      for (const t of Object.keys(P).filter((k) => !S.session.tests.includes(k))) {
+        html += `<div class="add-test"><button class="ghost small" data-add-test="${t}" ${busy ? "disabled" : ""}>+ Add the ${esc(testName(t))}</button>
+          <span class="hint">optional</span></div>`;
+      }
+    }
     const running = busy && job.step === st.id;
     const status = running ? "running" : st.status;
     const pillText = st.id === "results" && !st.blocked ? "Ready" : (STATUS_TEXT[status] || status);
@@ -207,7 +214,9 @@ function renderPanel() {
   else html = `<div class="card instructions"><h2>${esc(st.title)}${st.test ? ` <span class="tag ${st.test}">${esc(testName(st.test))}</span>` : ""}</h2>
       ${instructions(st)}${st.status !== "todo" ? previousResult(st) : ""}
       ${st.id !== "results" ? `<div class="actions"><button class="primary big" data-run="${st.id}" ${st.blocked ? "disabled" : ""}>${st.status === "todo" ? "Start" : "Run again"}</button></div>` : ""}
-      ${st.blocked ? `<p class="hint">${esc(st.blocked)}</p>` : ""}</div>`;
+      ${st.blocked ? `<p class="hint">${esc(st.blocked)}</p>` : ""}
+      ${st.test && !S.session.recordings[st.test] && S.session.tests.length > 1
+        ? `<p class="hint">Not doing the ${esc(testName(st.test))} today? <button class="ghost small" data-remove-test="${st.test}">Take it out of this session</button></p>` : ""}</div>`;
   setHTML($("panel"), html);
   const out = document.querySelector("#panel pre.output");
   if (out) out.scrollTop = out.scrollHeight;
@@ -330,6 +339,10 @@ document.addEventListener("click", (e) => {
     api("mark", { test: d.test, item: d.mark });
   } else if (d.undo) {
     api("undo_mark", { test: d.undo });
+  } else if (d.addTest) {
+    selected = `record-${d.addTest}`; api("test", { test: d.addTest, include: true });
+  } else if (d.removeTest) {
+    selected = null; api("test", { test: d.removeTest, include: false });
   } else if (d.arm) {
     api("arm", { test: d.test, arm: d.arm });
   } else if (d.open) {

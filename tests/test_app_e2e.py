@@ -53,6 +53,13 @@ def test_whole_session(app_url):
         page.click("#f-go")
         page.wait_for_selector("#steps .step")
         assert "P001" in page.inner_text("#session-chip")
+        assert not page.query_selector("[data-select='record-arat']")   # the ARAT is optional: off by default
+        page.click("button[data-add-test='arat']")
+        page.wait_for_selector("[data-select='record-arat']")
+        page.click("button[data-remove-test='arat']")                   # take it out again
+        page.wait_for_selector("button[data-add-test='arat']")
+        page.click("button[data-add-test='arat']")
+        page.wait_for_selector("[data-select='record-arat']")
 
         page.click("#steps button[data-run='cameras']")
         wait_done(page, "cameras")

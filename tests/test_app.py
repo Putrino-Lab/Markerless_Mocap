@@ -178,6 +178,21 @@ def test_item_marks_file(settings, tmp_path):
         ses.add_mark(st, "arat", "c-grasp-a", 1, 1)                     # an FMA-UE item, not ARAT
 
 
+def test_optional_test_added_and_removed(settings):
+    st = ses.new_session(settings, "P004", 1, ["fma-ue"])
+    ses.set_test(settings, st, "arat", True)
+    assert st["tests"] == ["fma-ue", "arat"] and "record-arat" in [s["id"] for s in ses.steps(st)]
+    ses.set_test(settings, st, "arat", False)
+    assert st["tests"] == ["fma-ue"]
+    with pytest.raises(ValueError):
+        ses.set_test(settings, st, "fma-ue", False)                     # the last test stays
+    st["recordings"]["fma-ue"] = "somewhere"
+    ses.set_test(settings, st, "arat", True)
+    with pytest.raises(ValueError):
+        ses.set_test(settings, st, "fma-ue", False)                     # recorded: stays
+    assert ses.load(settings.sessions_dir / f"{st['key']}.json")["tests"] == ["fma-ue", "arat"]
+
+
 def test_resume_and_recent(settings):
     a = ses.new_session(settings, "P003", 1, ["fma-ue"])
     b = ses.new_session(settings, "P003", 1, ["arat"])                  # same day and visit: same session
