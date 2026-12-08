@@ -11,3 +11,8 @@ model = "Orbbec Femto Mega"
 serial = "CL2Z165009V"
 label = "cam2"
 model = "Orbbec Femto Mega"
+
+[[camera]]
+serial = "000361492212"
+label = "cam3"
+model = "Azure Kinect DK"
