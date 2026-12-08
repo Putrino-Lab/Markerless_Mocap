@@ -65,7 +65,9 @@ We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_work
    conda env create -f envs\process.yml
    conda activate mocap-capture
    ```
-   `mocap-capture` is for recording, `mocap-process` for processing (it has MediaPipe 0.10.14). `set PYTHONNOUSERSITE=1` keeps pip from skipping packages it finds in `%APPDATA%\Python`, which the environments can't see once active.
+   `mocap-capture` is for recording, `mocap-process` for processing (it has MediaPipe 0.10.21, the last release with Holistic). `set PYTHONNOUSERSITE=1` keeps pip from skipping packages it finds in `%APPDATA%\Python`, which the environments can't see once active.
+
+   Run these in **Miniforge Prompt** (Start menu). On a managed laptop where PowerShell scripts are blocked, `conda` won't work in PowerShell; Miniforge Prompt and the app's .bat launchers aren't affected.
 
 ### 2. Set up the cameras
 

@@ -20,7 +20,7 @@ recording ──► session_io.py (line cameras up) ──► detect_2d.py (Medi
 | `process_recording.py` | The whole pipeline on one recording (or part of it) → `<recording>\processed\` |
 | `process_all.py` | Every recording from one session day with that day's calibration, then a table of arm coverage |
 | `calibrate.py` | Camera positions from a ChArUco recording, for 2-4 cameras of any mix; factory lens values; corrects for the cameras not being synced; bundle adjustment; checks the board's size in 3D |
-| `detect_2d.py` | MediaPipe on every camera (Holistic 0.10.14 by default, or the newer Tasks models), one process per camera, resumable. Or reads FreeMoCap's 2D output |
+| `detect_2d.py` | MediaPipe on every camera (Holistic, MediaPipe 0.10.21, by default, or the newer Tasks models), one process per camera, resumable. Or reads FreeMoCap's 2D output |
 | `triangulate.py` | 2D → 3D (DLT), weighted by MediaPipe's confidence; with 3+ cameras leaves out a camera that disagrees. Also reads and writes calibration files |
 | `filtering.py` | Jitter removal: drop unsure and disagreeing points and spikes, fill gaps up to 10 frames, zero-phase Butterworth (6 Hz body, 8 Hz hands); Winter's residual analysis; bone-length check |
 | `angles.py` | Elbow flexion, shoulder elevation, wrist flexion, grip aperture, hand closure, wrist speed, trunk forward movement and lean; clap detection |

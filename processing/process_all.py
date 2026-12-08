@@ -144,6 +144,7 @@ def main(argv=None):
 
     import process_recording
     results = []
+    console = sys.stdout
     for i, rec in enumerate(todo, 1):
         done = (rec / "processed" / "run_info.json").exists()
         if done and not args.redo:
@@ -155,15 +156,15 @@ def main(argv=None):
             out = process_recording.main([str(rec), "--calibration", str(cal)] + passed_on)
             results.append((rec, "done", out))
         except KeyboardInterrupt:
-            sys.stdout = sys.__stdout__
+            sys.stdout = console
             print("\nStopped. Run the same command again to carry on.")
             raise
         except (SystemExit, Exception) as e:   # one bad recording shouldn't stop the rest
-            sys.stdout = sys.__stdout__
+            sys.stdout = console
             print(f"  FAILED: {e}")
             results.append((rec, f"failed: {e}", None))
         finally:
-            sys.stdout = sys.__stdout__
+            sys.stdout = console
 
     tests = sorted({d.parent.parent for d in todo if d.parent.name == "takes" and (d.parent.parent / "assessment.json").exists()})
     if tests:

@@ -45,7 +45,7 @@ As a cross-check. Run FreeMoCap and our pipeline on the same recording and compa
 
 MediaPipe has two ways to run the body and hand models:
 
-- **Holistic** (the "solutions" API): body, both hands and face in one call, with the hands found from the body's wrist positions. FreeMoCap uses this. It's in MediaPipe 0.10.14, but recent MediaPipe releases have dropped it.
+- **Holistic** (the "solutions" API): body, both hands and face in one call, with the hands found from the body's wrist positions. FreeMoCap uses this. MediaPipe 0.10.21 is the last release that has it: releases from 0.10.30 on dropped it, and FreeMoCap's 0.10.14 is no longer on PyPI.
 - **Pose Landmarker and Hand Landmarker** (the "tasks" API): current and supported, with separate model files.
 
-We pin MediaPipe 0.10.14 and use Holistic first, so our results can be compared one for one with FreeMoCap's. Then we try the tasks API, and later stronger whole-body models such as RTMPose (through Pose2Sim), on the same recordings.
+We pin MediaPipe 0.10.21 and use Holistic first, so our results can be compared with FreeMoCap's (the same Holistic API, a later release). Then we try the tasks API, and later stronger whole-body models such as RTMPose (through Pose2Sim), on the same recordings.
