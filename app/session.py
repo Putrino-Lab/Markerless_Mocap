@@ -5,6 +5,19 @@ A session is one participant's visit on one day. It's saved as JSON in
 Documents\\mocap-work\\sessions\\<date>_<study id>-v<visit>.json after every change, with
 a log of every command and its full output next to it (.log). Anyone can open the app,
 pick the session, and carry on where it stopped.
+
+Each test (FMA-UE, ARAT) is recorded task by task. Every Start/Stop of a task saves one
+take: an ordinary recording folder under
+    recordings\\<date>_<study id>-v<visit>_<test>\\takes\\<date>_<time>_<R|L>_<task>_t<n>\\
+A task can have several takes; each take has its own scores, and a take can be discarded
+(its files are kept, but it is left out of processing, the export and the totals). The
+totals use each item's best score among the kept takes. The test folder also holds
+assessment.json and scores.csv, rewritten after every change, and each take folder a
+take.json with its labels.
+
+The participant's name, if entered, is kept only in participant_key.csv in the mocap-work
+folder, which links names to study IDs. It never goes into a folder name, a recording,
+the session file or the export: those use the study ID.
 """
 import csv
 import json
@@ -23,8 +36,11 @@ REPO = Path(__file__).resolve().parents[1]
 WORK_DIR = Path.home() / "Documents" / "mocap-work"
 CALIBRATION_SECONDS = 90                  # each calibration recording; the board lies flat for the last 5 s
 ORDER = {"ok": 0, "check": 1, "problem": 2}
+VERSION = 2
 
 ID_RULE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,23}$")
+SEXES = ("female", "male", "other", "")
+SIDES = ("left", "right", "both", "neither", "")
 
 
 class Settings:
@@ -37,6 +53,7 @@ class Settings:
         self.flat_at = calibration_seconds - 3      # the middle of the last 5 s, when the board lies flat
         self.recordings_dir = self.work_dir / "recordings"
         self.sessions_dir = self.work_dir / "sessions"
+        self.key_file = self.work_dir / "participant_key.csv"
         self.simulate = int(simulate)
         self.fake_dir = Path(fake_dir) if fake_dir else None
         # direct = run scripts with this Python instead of activating the conda environments
@@ -56,32 +73,103 @@ def check_id(study_id):
     return None
 
 
+def clean_patient(fields):
+    """Age, sex, condition and affected side, checked. No name: that goes in the key file only."""
+    f = fields or {}
+    age = str(f.get("age", "")).strip()
+    if age:
+        if not age.isdigit() or not 0 < int(age) < 120:
+            raise ValueError("Age in whole years, e.g. 54.")
+        age = int(age)
+    else:
+        age = None
+    sex = str(f.get("sex", "")).strip().lower()
+    if sex not in SEXES:
+        raise ValueError("Sex: female, male or other.")
+    side = str(f.get("affected_side", "")).strip().lower()
+    if side not in SIDES:
+        raise ValueError("Affected side: left, right, both or neither.")
+    condition = " ".join(str(f.get("condition", "")).split())[:80]
+    return dict(age=age, sex=sex, condition=condition, affected_side=side)
+
+
 def session_key(study_id, visit, day=None):
     return f"{day or datetime.now():%Y-%m-%d}_{study_id}-v{int(visit)}"
 
 
-def new_session(settings, study_id, visit, tests, operator=""):
+def new_session(settings, study_id, visit, tests, operator="", patient=None, name=""):
     problem = check_id(study_id)
     if problem:
         raise ValueError(problem)
     tests = [t for t in tests if t in protocols.PROTOCOLS]
     if not tests:
-        raise ValueError("Pick at least one test (ARAT or FMA-UE).")
-    key = session_key(study_id.strip(), visit)
+        raise ValueError("Pick at least one test (FMA-UE or ARAT).")
+    info = clean_patient(patient)
+    study_id = study_id.strip()
+    check_name(settings, study_id, name)
+    key = session_key(study_id, visit)
     path = settings.sessions_dir / f"{key}.json"
     if path.exists():                       # same participant, visit and day: carry on with it
-        state = load(path)
+        state = migrate(load(path))
         for t in tests:
             if t not in state["tests"]:
                 state["tests"].append(t)
+                state["arm"].setdefault(t, default_arm(state))
+        if any(v not in (None, "") for v in info.values()):
+            state["patient"] = info
         save(settings, state)
+        set_name(settings, study_id, name)
         return state
-    state = dict(version=1, key=key, study_id=study_id.strip(), visit=int(visit), date=key[:10],
-                 operator=operator.strip()[:12], tests=tests, code_version=code_version(),
+    state = dict(version=VERSION, key=key, study_id=study_id, visit=int(visit), date=key[:10],
+                 operator=operator.strip()[:12], tests=tests, code_version=code_version(), patient=info,
                  created=now(), updated=now(), floor_seconds=float(settings.flat_at), recordings={},
-                 previous_recordings=[], calibrated={}, calibration_used=None, steps={}, marks={},
-                 arm={t: "" for t in tests})
+                 previous_recordings=[], calibrated={}, calibration_used=None, regions_from=None, steps={},
+                 arm={}, assessments={})
+    for t in tests:
+        state["arm"][t] = default_arm(state)
     save(settings, state)
+    set_name(settings, study_id, name)
+    return state
+
+
+def default_arm(state):
+    side = (state.get("patient") or {}).get("affected_side")
+    return side if side in ("left", "right") else ""
+
+
+def set_patient(settings, state, fields, name=None):
+    state["patient"] = clean_patient(fields)
+    if name is not None:
+        check_name(settings, state["study_id"], name)
+        set_name(settings, state["study_id"], name)
+    for t in state["tests"]:
+        if not state["arm"].get(t):
+            state["arm"][t] = default_arm(state)
+    save(settings, state)
+    write_assessment_files(settings, state)
+    return state
+
+
+def migrate(state):
+    """Open a session saved by the older app (one continuous recording per test): each test's
+    recording becomes one take of a task called 'whole', so it's processed and exported like the rest."""
+    if state.get("version", 1) >= VERSION:
+        return state
+    state["version"] = VERSION
+    state.setdefault("patient", clean_patient({}))
+    state.setdefault("regions_from", None)
+    state.setdefault("assessments", {})
+    for t in state["tests"]:
+        rec = state["recordings"].pop(t, None)
+        a = state["assessments"].setdefault(t, dict(folder=str(Path(rec).parent) if rec else None, takes=[]))
+        if rec:
+            arm = state["arm"].get(t) or "right"
+            a["takes"].append(dict(id=f"{arm[0].upper()}_whole_t1", test=t, task="whole", arm=arm, n=1, folder=rec,
+                                   started=None, duration_s=None, status="kept", check="ok", cameras=[], scores={},
+                                   note="one continuous recording (older app); item times in item_marks.csv"))
+    state["steps"].pop("record-fma-ue", None)
+    state["steps"].pop("record-arat", None)
+    state.pop("marks", None)
     return state
 
 
@@ -94,14 +182,13 @@ def set_test(settings, state, test, include):
     if include:
         if test not in state["tests"]:
             state["tests"].append(test)
-            state["arm"].setdefault(test, "")
+            state["arm"].setdefault(test, default_arm(state))
     elif test in state["tests"]:
-        if test in state["recordings"]:
-            raise ValueError(f"The {name} is already recorded, so it stays in this session.")
+        if takes(state, test):
+            raise ValueError(f"The {name} already has takes or scores, so it stays in this session.")
         if len(state["tests"]) == 1:
             raise ValueError("A session needs at least one test.")
         state["tests"].remove(test)
-        state["steps"].pop(f"record-{test}", None)
     save(settings, state)
     return state
 
@@ -125,8 +212,9 @@ def recent_sessions(settings, limit=15):
         try:
             s = load(p)
             done = sum(1 for v in s["steps"].values() if v.get("status") in ORDER)
+            n_takes = sum(len(a.get("takes", [])) for a in s.get("assessments", {}).values())
             out.append(dict(key=s["key"], study_id=s["study_id"], visit=s["visit"], date=s["date"],
-                            tests=s["tests"], steps_done=done))
+                            tests=s["tests"], steps_done=done, takes=n_takes))
         except (OSError, ValueError, KeyError):
             continue
     return out
@@ -150,64 +238,363 @@ def code_version():
 
 
 def recording_label(state, name):
-    """Folder label for a recording: study ID and visit first, e.g. P001-v1_arat."""
+    """Folder label for a recording: study ID and visit first, e.g. P001-v1_calib-start."""
     return f"{state['study_id']}-v{state['visit']}_{name}"
 
 
+# ---------------------------------------------------------------- the participant key (names)
+
+KEY_FIELDS = ["study_id", "name", "added"]
+
+
+def read_key(settings):
+    if not settings.key_file.exists():
+        return []
+    with open(settings.key_file, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def name_for(settings, study_id):
+    rows = [r for r in read_key(settings) if r["study_id"] == study_id]
+    return rows[-1]["name"] if rows else ""
+
+
+def check_name(settings, study_id, name):
+    """A name already linked to another study ID is probably a typo in one of them."""
+    name = " ".join((name or "").split())
+    if not name:
+        return
+    if len(name) > 80:
+        raise ValueError("That name is too long.")
+    others = {r["study_id"] for r in read_key(settings) if r["name"].lower() == name.lower()} - {study_id}
+    if others:
+        raise ValueError(f"{name} is already linked to study ID {', '.join(sorted(others))}. Use that study ID, or "
+                         "check the name.")
+
+
+def set_name(settings, study_id, name):
+    """Link a name to a study ID in participant_key.csv (only there)."""
+    name = " ".join((name or "").split())
+    if not name or name_for(settings, study_id) == name:
+        return
+    rows = [r for r in read_key(settings) if r["study_id"] != study_id] + [
+        dict(study_id=study_id, name=name, added=now())]
+    settings.work_dir.mkdir(parents=True, exist_ok=True)
+    tmp = settings.key_file.with_suffix(".tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, KEY_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, settings.key_file)
+
+
+def suggest(settings, name="", study_id=""):
+    """For the start form: the study ID already linked to this name (or the next free one), and the
+    next visit number for that study ID."""
+    name = " ".join((name or "").split()).lower()
+    known = [r for r in read_key(settings) if name and r["name"].lower() == name]
+    sid = (study_id or "").strip() or (known[-1]["study_id"] if known else "")
+    if not sid:
+        used = {r["study_id"] for r in read_key(settings)} | {
+            p.stem.split("_", 1)[1].rsplit("-v", 1)[0] for p in settings.sessions_dir.glob("*_*-v*.json")}
+        nums = [int(m.group(1)) for u in used if (m := re.fullmatch(r"P(\d+)", u))]
+        sid = f"P{(max(nums) + 1) if nums else 1:03d}"
+    visits = [load(p).get("visit", 1) for p in settings.sessions_dir.glob(f"*_{sid}-v*.json")
+              if p.stem.split("_", 1)[1].rsplit("-v", 1)[0] == sid]
+    today = [p for p in settings.sessions_dir.glob(f"{datetime.now():%Y-%m-%d}_{sid}-v*.json")]
+    visit = load(today[-1])["visit"] if today else (max(visits) + 1 if visits else 1)
+    return dict(study_id=sid, known=bool(known), visit=visit,
+                linked_name=bool(study_id) and bool(name_for(settings, sid)))
+
+
+# ---------------------------------------------------------------- takes and scores
+
+def assessment(settings, state, test):
+    a = state["assessments"].setdefault(test, dict(folder=None, takes=[]))
+    if not a.get("folder"):
+        a["folder"] = str(settings.recordings_dir / f"{state['date']}_{recording_label(state, test)}")
+    return a
+
+
+def takes(state, test, arm=None, task=None, kept_only=False):
+    out = (state.get("assessments", {}).get(test) or {}).get("takes", [])
+    return [t for t in out if (arm is None or t["arm"] == arm) and (task is None or t["task"] == task)
+            and (not kept_only or t["status"] == "kept")]
+
+
+def find_take(state, test, take_id):
+    for t in takes(state, test):
+        if t["id"] == take_id:
+            return t
+    raise ValueError("That take isn't there.")
+
+
+def arm_of(state, test):
+    arm = state["arm"].get(test, "")
+    if arm not in ("left", "right"):
+        raise ValueError("Pick the arm being tested (left or right) first.")
+    return arm
+
+
+def new_take(settings, state, test, task_id):
+    """A take about to be recorded: its id, number and folder (the folder isn't made yet)."""
+    if test not in state["tests"]:
+        raise ValueError("That test isn't in this session.")
+    t = protocols.get_task(test, task_id)
+    arm = arm_of(state, test)
+    n = 1 + max([k["n"] for k in takes(state, test, arm, task_id)] or [0])
+    take_id = f"{arm[0].upper()}_{task_id}_t{n}"
+    a = assessment(settings, state, test)
+    folder = Path(a["folder"]) / "takes" / f"{datetime.now():%Y-%m-%d_%H%M%S}_{take_id}"
+    return dict(id=take_id, test=test, task=t["id"], arm=arm, n=n, folder=str(folder), started=now(),
+                duration_s=None, status="recording", check=None, cameras=[], scores={}, note="")
+
+
+def begin_take(settings, state, take):
+    assessment(settings, state, take["test"])["takes"].append(take)
+    save(settings, state)
+
+
+def finish_take(settings, state, test, take_id, result):
+    """Fold the camera service's answer for a stopped take into the session."""
+    take = find_take(state, test, take_id)
+    take["duration_s"] = result.get("duration_s")
+    take["cameras"] = [dict(label=c["label"], frames=c["frames"], fps=c["fps"], dropped=c["dropped"])
+                       for c in result.get("cameras", [])]
+    take["check"] = result.get("status", "problem")
+    take["status"] = "kept"
+    if result.get("stop_reason") not in (None, "stopped from the app", "finished"):
+        take["note"] = result["stop_reason"]
+    if take["duration_s"] is not None and take["duration_s"] < 1:
+        take["note"] = "under a second long"
+    save(settings, state)
+    write_assessment_files(settings, state, test)
+    return take
+
+
+def fail_take(settings, state, test, take_id, why):
+    take = find_take(state, test, take_id)
+    take.update(status="discarded", check="problem", note=why)
+    save(settings, state)
+    write_assessment_files(settings, state, test)
+
+
+def discard_take(settings, state, test, take_id, discard=True):
+    take = find_take(state, test, take_id)
+    if take["status"] == "recording":
+        raise ValueError("Stop the take first.")
+    if take["folder"] is None:                 # scores given without a recording: discarding removes them
+        state["assessments"][test]["takes"].remove(take)
+    else:
+        take["status"] = "discarded" if discard else "kept"
+    save(settings, state)
+    write_assessment_files(settings, state, test)
+
+
+def set_score(settings, state, test, take_id, item_id, value, task_id=None):
+    """Score an item for a take. take_id "" scores the task without a recording (e.g. reflexes)."""
+    items = protocols.items(test)
+    if item_id not in items:
+        raise ValueError(f"{test} has no item {item_id}.")
+    task, _ = items[item_id]
+    if value is not None:
+        value = int(value)
+        if not protocols.valid_score(test, item_id, value):
+            raise ValueError(f"{value} isn't a score for this item.")
+    if take_id:
+        take = find_take(state, test, take_id)
+        if take["task"] != task["id"]:
+            raise ValueError("That item belongs to another task.")
+    else:
+        arm = arm_of(state, test)
+        take_id = f"{arm[0].upper()}_{task['id']}_scores"
+        found = [t for t in takes(state, test) if t["id"] == take_id]
+        if found:
+            take = found[0]
+        else:
+            take = dict(id=take_id, test=test, task=task["id"], arm=arm, n=0, folder=None, started=now(),
+                        duration_s=None, status="kept", check=None, cameras=[], scores={},
+                        note="scored without a recording")
+            assessment(settings, state, test)["takes"].append(take)
+    if value is None:
+        take["scores"].pop(item_id, None)
+    else:
+        take["scores"][item_id] = value
+    save(settings, state)
+    write_assessment_files(settings, state, test)
+    return take
+
+
+def best_scores(state, test, arm):
+    """Each item's best score among the kept takes for this arm."""
+    best = {}
+    for t in takes(state, test, arm, kept_only=True):
+        for item_id, v in t["scores"].items():
+            if v is not None and (best.get(item_id) is None or v > best[item_id]):
+                best[item_id] = v
+    return best
+
+
+def scores_view(state):
+    """For the page: per test and arm, the best score of each item and the totals."""
+    out = {}
+    for test in state["tests"]:
+        out[test] = {}
+        for arm in ("left", "right"):
+            if takes(state, test, arm):
+                best = best_scores(state, test, arm)
+                out[test][arm] = dict(best=best, totals=protocols.totals(test, best))
+    return out
+
+
+def export_age(age):
+    """Ages over 89 are identifying (HIPAA), so files outside the session record say 90+."""
+    if age is None:
+        return ""
+    return "90+" if int(age) >= 90 else int(age)
+
+
+def write_assessment_files(settings, state, test=None):
+    """assessment.json and scores.csv in the test folder, take.json in each take folder. No name."""
+    for t in ([test] if test else state["tests"]):
+        a = state.get("assessments", {}).get(t)
+        if not a or not a.get("folder") or not a.get("takes"):
+            continue
+        folder = Path(a["folder"])
+        folder.mkdir(parents=True, exist_ok=True)
+        p = protocols.PROTOCOLS[t]
+        pat = dict(state.get("patient") or {})
+        pat["age"] = export_age(pat.get("age"))
+        arms = sorted({k["arm"] for k in a["takes"]})
+        doc = dict(study_id=state["study_id"], visit=state["visit"], date=state["date"], test=t,
+                   test_name=p["long_name"], operator=state.get("operator", ""), patient=pat,
+                   code_version=state.get("code_version"), updated=now(),
+                   score_rule="each item's best score among the kept takes",
+                   item_order=list(protocols.items(t)),
+                   takes=[dict(k, folder=Path(k["folder"]).name if k["folder"] else None) for k in a["takes"]],
+                   best_scores={arm: best_scores(state, t, arm) for arm in arms},
+                   totals={arm: protocols.totals(t, best_scores(state, t, arm)) for arm in arms})
+        tmp = folder / "assessment.json.tmp"
+        tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
+        os.replace(tmp, folder / "assessment.json")
+        items = protocols.items(t)
+        with open(folder / "scores.csv", "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["study_id", "visit", "test", "arm", "section", "task_id", "task", "take", "take_id", "kept",
+                        "item_id", "item", "part", "score", "duration_s", "take_folder"])
+            for k in a["takes"]:
+                if k["task"] == "whole":
+                    continue
+                task = protocols.get_task(t, k["task"])
+                for it in task["items"]:
+                    w.writerow([state["study_id"], state["visit"], p["name"], k["arm"], task["section"], task["id"],
+                                task["name"], k["n"], k["id"], int(k["status"] == "kept"), it["id"], it["name"],
+                                it["part"], k["scores"].get(it["id"], ""), k["duration_s"] or "",
+                                Path(k["folder"]).name if k["folder"] else ""])
+        for k in a["takes"]:
+            if k["folder"] and Path(k["folder"]).exists() and k["task"] != "whole":
+                task = protocols.get_task(t, k["task"])
+                label = dict(study_id=state["study_id"], visit=state["visit"], date=state["date"], test=t, arm=k["arm"],
+                             section=task["section"], task_id=task["id"], task=task["name"], take=k["n"],
+                             take_id=k["id"], kept=k["status"] == "kept", duration_s=k["duration_s"], check=k["check"],
+                             scores={it["id"]: k["scores"].get(it["id"]) for it in task["items"]},
+                             items={it["id"]: it["name"] for it in task["items"]},
+                             item_max={it["id"]: max(o["value"] for o in it["options"]) for it in task["items"]},
+                             note=k.get("note", ""))
+                (Path(k["folder"]) / "take.json").write_text(json.dumps(label, indent=1), encoding="utf-8")
+
+
+def recorded_takes(state, test=None):
+    """Kept takes with a recording, across the session's tests (or one test)."""
+    out = []
+    for t in ([test] if test else state["tests"]):
+        out += [k for k in takes(state, t, kept_only=True) if k["folder"]]
+    return out
+
+
+def longest_take(state, test=None):
+    recs = recorded_takes(state, test)
+    return max(recs, key=lambda k: k["duration_s"] or 0) if recs else None
+
+
+def is_processed(take):
+    return (Path(take["folder"]) / "processed" / "run_info.json").exists()
+
+
 # ---------------------------------------------------------------- the steps
+
+def test_summary(state, test):
+    p = protocols.PROTOCOLS[test]
+    recs = [k for k in takes(state, test, kept_only=True) if k["folder"]]
+    if not takes(state, test):
+        return "todo", ""
+    record_tasks = [t["id"] for t in p["tasks"] if t["record"]]
+    parts = []
+    for arm in ("right", "left"):
+        arm_recs = [k for k in recs if k["arm"] == arm]
+        if not takes(state, test, arm):
+            continue
+        done = len({k["task"] for k in arm_recs if k["task"] in record_tasks})
+        main = next(x for x in protocols.totals(test, best_scores(state, test, arm)) if x["name"] == p["main_total"])
+        parts.append(f"{arm} arm: {done}/{len(record_tasks)} tasks recorded, {main['name']} "
+                     f"{main['score']}/{main['max']} ({main['scored']}/{main['of']} items scored)")
+    status = "ok" if recs else "todo"
+    if any(k["check"] == "problem" for k in recs):
+        status = "problem"
+    elif any(k["check"] == "check" for k in recs):
+        status = "check"
+    return status, " · ".join(parts) + f" · {len(recs)} take{'' if len(recs) == 1 else 's'}"
+
 
 def steps(state):
     """Every step of this session, in order, with whether it can run now."""
     rec = state["recordings"]
     tests = state["tests"]
     s = [("cameras", "before", "Check the cameras", None),
-         ("aim", "before", "Aim the cameras (live view)", None),
+         ("aim", "before", "Aim the cameras", None),
          ("calib-start", "with", "Start calibration", None)]
     s += [(f"record-{t}", "with", f"Record the {protocols.PROTOCOLS[t]['name']}", t) for t in tests]
     s += [("calib-end", "with", "End calibration", None),
           ("calibrate", "after", "Calibrate the cameras", None),
           ("regions", "after", "Draw boxes around the participant", None),
-          ("process", "after", "Process the recordings", None),
+          ("process", "after", "Process the takes", None),
           ("results", "after", "See the results", None)]
-    have_tests = [t for t in tests if t in rec]
+    recs = recorded_takes(state)
     out = []
     for sid, phase, title, test in s:
         blocked = None
         if sid == "calibrate" and not ({"calib-start", "calib-end"} & set(rec)):
             blocked = "Record a calibration first."
-        elif sid == "regions" and not have_tests:
-            blocked = "Record a test first."
+        elif sid == "regions" and not recs:
+            blocked = "Record a take first."
         elif sid == "process":
-            if not have_tests:
-                blocked = "Record a test first."
+            if not recs:
+                blocked = "Record a take first."
             elif not state.get("calibration_used"):
                 blocked = "Calibrate the cameras first."
-            elif not any((Path(rec[t]) / "regions.json").exists() for t in have_tests):
+            elif not (state.get("regions_from") and (Path(state["regions_from"]) / "regions.json").exists()):
                 blocked = "Draw the boxes around the participant first."
-        elif sid == "results" and not any((Path(rec[t]) / "processed" / "viewer.html").exists() for t in have_tests):
-            blocked = "Process the recordings first."
+        elif sid == "results" and not any((Path(k["folder"]) / "processed" / "viewer.html").exists() for k in recs):
+            blocked = "Process the takes first."
         info = state["steps"].get(sid, {})
-        out.append(dict(id=sid, phase=phase, title=title, test=test, blocked=blocked,
-                        status=info.get("status", "todo"), summary=info.get("summary", ""),
-                        details=info.get("details", []), finished=info.get("finished")))
+        status, summary = info.get("status", "todo"), info.get("summary", "")
+        if test:
+            status, summary = test_summary(state, test)
+        out.append(dict(id=sid, phase=phase, title=title, test=test, blocked=blocked, status=status,
+                        summary=summary, details=info.get("details", []), finished=info.get("finished")))
     return out
 
 
 def commands(settings, state, step_id, stop_file):
     """The commands a step runs, in order. '{folder}' in an argument is replaced by the folder the
-    step's recording command just saved."""
-    rec_dir = str(settings.recordings_dir)
-    sim = ["--simulate", str(settings.simulate)] if settings.simulate else []
-    if not settings.preview:
-        sim.append("--no-preview")
+    step's recording command just saved. env 'service' commands are done by the app itself through
+    the camera service (the cameras stay on); the others run as programs."""
     rec = state["recordings"]
 
-    def record(name, seconds=None):
-        args = ["--label", recording_label(state, name), "--out", rec_dir, "--stop-file", str(stop_file)] + sim
-        if seconds:
-            args += ["--seconds", str(seconds)]
-        return [dict(env="capture", script="acquisition/record_session.py", args=args, parse="record", name=name,
-                     label=f"Recording {name}"),
+    def record(name, seconds):
+        label = recording_label(state, name)
+        return [dict(env="service", kind="record", args=[], label=f"Recording {name}", parse="record", name=name,
+                     folder_label=label, seconds=seconds),
                 dict(env="capture", script="acquisition/check_session.py", args=["{folder}"], parse="check_session",
                      name=name, label="Checking the recording")]
 
@@ -215,13 +602,9 @@ def commands(settings, state, step_id, stop_file):
         return [dict(env="capture", script="acquisition/check_devices.py", args=[], parse="check_devices",
                      label="Looking for the cameras")]
     if step_id == "aim":
-        return [dict(env="capture", script="acquisition/record_session.py",
-                     args=["--aim", "--out", rec_dir, "--stop-file", str(stop_file)] + sim, parse="aim",
-                     label="Live view")]
+        return [dict(env="service", kind="live", args=[], parse="aim", label="Live view")]
     if step_id in ("calib-start", "calib-end"):
         return record(step_id, settings.calibration_seconds)
-    if step_id.startswith("record-"):
-        return record(step_id[len("record-"):])
     if step_id == "calibrate":
         cmds = []
         if "calib-end" in rec:
@@ -237,22 +620,38 @@ def commands(settings, state, step_id, stop_file):
                              name="calib-start", label="Calibrating from the start calibration"))
         return cmds
     if step_id == "regions":
-        first = next(t for t in state["tests"] if t in rec)
-        return [dict(env="process", script="processing/pick_regions.py", args=[rec[first]], parse="regions",
-                     name=first, label="Drawing the boxes (in the window that opens)")]
+        take = longest_take(state)
+        return [dict(env="process", script="processing/pick_regions.py", args=[take["folder"]], parse="regions",
+                     name=take["test"], label="Drawing the boxes (in the window that opens)")]
     if step_id == "process":
+        share_regions(state)                 # every take uses the boxes drawn once for the session
         cmds = []
-        for t in state["tests"]:
-            if t in rec:
-                name = protocols.PROTOCOLS[t]["name"]
+        for test in state["tests"]:
+            p = protocols.PROTOCOLS[test]
+            todo = [k for k in recorded_takes(state, test)]
+            if not todo:
+                continue
+            for i, k in enumerate(todo, 1):
+                what = f"{p['name']} {k['arm']} {task_name(test, k['task'])}, take {k['n']}"
                 cmds.append(dict(env="process", script="processing/process_recording.py",
-                                 args=[rec[t], "--calibration", state["calibration_used"]], parse="process", name=t,
-                                 label=f"Processing the {name} (MediaPipe takes a while)"))
-                cmds.append(dict(env="process", script="processing/check_tracking.py",
-                                 args=[str(Path(rec[t]) / "processed")], parse="check_tracking", name=t,
-                                 label=f"Checking the {name} tracking"))
+                                 args=[k["folder"], "--calibration", state["calibration_used"]], parse="process",
+                                 name=test, take=k["id"], what=what,
+                                 label=f"Processing {what} ({i} of {len(todo)}; MediaPipe takes a while)"))
+            cmds.append(dict(env="process", script="processing/export_assessment.py",
+                             args=[state["assessments"][test]["folder"]], parse="export", name=test,
+                             label=f"Writing the {p['name']} joint-angle files"))
+            longest = longest_take(state, test)
+            cmds.append(dict(env="process", script="processing/check_tracking.py",
+                             args=[str(Path(longest["folder"]) / "processed")], parse="check_tracking", name=test,
+                             label=f"Checking the {p['name']} tracking (on its longest take)"))
         return cmds
     return []
+
+
+def task_name(test, task_id):
+    if task_id == "whole":
+        return "whole test"
+    return protocols.get_task(test, task_id)["name"]
 
 
 def adjust(cmd, results, folder):
@@ -266,7 +665,9 @@ def adjust(cmd, results, folder):
         if not any((r["updates"].get("calibrated") or {}).get("calib-end") for r in results):
             i = args.index("--compare")     # the end calibration failed: nothing to compare with
             args = args[:i] + args[i + 2:]
-    if cmd["parse"] == "check_tracking" and results and results[-1]["status"] == "problem":
+    if cmd["parse"] == "process" and (Path(args[0]) / "processed" / "run_info.json").exists():
+        return None                         # already processed (processing again: delete its processed folder)
+    if cmd["parse"] == "check_tracking" and not (Path(args[0]) / "run_info.json").exists():
         return None                         # its processing failed
     return dict(cmd, args=args)
 
@@ -445,13 +846,26 @@ def parse_regions(text, rc, cmd, state):
 
 
 def parse_process(text, rc, cmd, state):
-    name = protocols.PROTOCOLS.get(cmd.get("name"), {}).get("name", cmd.get("name", ""))
+    name = cmd.get("what") or protocols.PROTOCOLS.get(cmd.get("name"), {}).get("name", cmd.get("name", ""))
     if rc != 0:
-        return verdict("problem", f"{name}: processing stopped. Run this step again to carry on.", _tail(text, 8))
+        return verdict("problem", f"{name}: processing stopped. Run this step again to carry on.", _tail(text, 8),
+                       processed=False)
     folder = Path(cmd["args"][0]) / "processed"
     r, l = arm_coverage(folder)
     cov = "" if r is None else f": right arm in 3D {100 * r:.0f}% of frames, left arm {100 * l:.0f}%"
-    return verdict("ok", f"{name} processed{cov}", [])
+    return verdict("ok", f"{name} processed{cov}", [], processed=True)
+
+
+def parse_export(text, rc, cmd, state):
+    name = protocols.PROTOCOLS.get(cmd.get("name"), {}).get("name", cmd.get("name", ""))
+    m = re.search(r"Wrote (\d+) take", text)
+    if rc != 0 or not m:
+        return verdict("problem", f"{name}: the joint-angle files weren't written.", _tail(text))
+    missing = re.findall(r"^\s+not processed: (.+)$", text, re.M)
+    n = int(m.group(1))
+    return verdict("check" if missing else "ok",
+                   f"{name}: joint angles for {n} take{'' if n == 1 else 's'} in the export folder",
+                   [f"Not processed yet: {x}" for x in missing])
 
 
 def parse_check_tracking(text, rc, cmd, state):
@@ -466,7 +880,7 @@ def parse_check_tracking(text, rc, cmd, state):
 
 PARSERS = dict(check_devices=parse_check_devices, aim=parse_aim, record=parse_record,
                check_session=parse_check_session, calibrate=parse_calibrate, regions=parse_regions,
-               process=parse_process, check_tracking=parse_check_tracking)
+               process=parse_process, export=parse_export, check_tracking=parse_check_tracking)
 
 PROGRESS = re.compile(r"(cam\d+): (\d+)/(\d+) frames \(([\d.]+) per s, about (\d+) min left\)")
 STAGE = re.compile(r"^\[(\d)/(\d)\] (.+)$")
@@ -498,19 +912,30 @@ def apply(settings, state, step_id, results):
             state["recordings"][name] = u["folder"]
             if name == "calib-start":
                 state["floor_seconds"] = float(settings.flat_at)
-            if name in protocols.PROTOCOLS:
-                write_marks(state, name)
         for which, st in (u.get("calibrated") or {}).items():
             state["calibrated"][which] = st
         if u.get("regions_from"):
-            share_regions(state, Path(u["regions_from"]))
+            state["regions_from"] = u["regions_from"]
+            share_regions(state)
     if step_id == "calibrate":
         state["calibration_used"] = choose_calibration(state)
         if state["calibration_used"] is None:
             status = "problem"
-    state["steps"][step_id] = dict(status=status, finished=now(),
-                                   summary=" · ".join(r["summary"] for r in results if r["summary"]),
-                                   details=[d for r in results for d in r["details"]])
+    summary = " · ".join(r["summary"] for r in results if r["summary"])
+    details = [d for r in results for d in r["details"]]
+    if step_id == "process":                 # one line per take would be too many: count them instead
+        takes_done = [r for r in results if "processed" in r["updates"]]
+        failed = [r["summary"] for r in takes_done if not r["updates"]["processed"]]
+        other = [r for r in results if "processed" not in r["updates"]]
+        left = sum(1 for k in recorded_takes(state) if not is_processed(k))
+        summary = " · ".join([f"{len(takes_done) - len(failed)} takes processed now"
+                              + (f", {len(failed)} failed" if failed else "")
+                              + (f", {left} still to do" if left else ", all takes done")]
+                             + [r["summary"] for r in other if r["summary"]])
+        details = failed + [d for r in other for d in r["details"]]
+        if left and status == "ok":
+            status = "check"
+    state["steps"][step_id] = dict(status=status, finished=now(), summary=summary, details=details)
     save(settings, state)
     return status
 
@@ -524,37 +949,15 @@ def choose_calibration(state):
     return None
 
 
-def share_regions(state, source_folder):
-    """The cameras don't move during a session, so every test recording uses the same boxes."""
-    src = Path(source_folder) / "regions.json"
+def share_regions(state):
+    """The cameras don't move during a session, so every take uses the boxes drawn once."""
+    src_dir = state.get("regions_from")
+    if not src_dir:
+        return
+    src = Path(src_dir) / "regions.json"
     if not src.exists():
         return
-    for t in state["tests"]:
-        dst_dir = state["recordings"].get(t)
-        if dst_dir and Path(dst_dir) != Path(source_folder) and Path(dst_dir).exists():
-            shutil.copyfile(src, Path(dst_dir) / "regions.json")
-
-
-def add_mark(state, test, item_id, seconds, unix_time):
-    it = protocols.item(test, item_id)
-    mark = dict(item=it[0], section=it[1], name=it[2], arm=state["arm"].get(test, ""), seconds=round(seconds, 2),
-                clock=datetime.fromtimestamp(unix_time).isoformat(timespec="milliseconds"),
-                unix_time=round(unix_time, 3))
-    state["marks"].setdefault(test, []).append(mark)
-    return mark
-
-
-def write_marks(state, test, folder=None):
-    """item_marks.csv in the test's recording folder: when each item started, in seconds from the start
-    of the recording and as clock time (which matches the frame timestamps)."""
-    folder = folder or state["recordings"].get(test)
-    if not folder or not Path(folder).exists():
-        return None
-    path = Path(folder) / "item_marks.csv"
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["test", "arm", "item_id", "section", "item", "seconds_from_start", "clock_time", "unix_time"])
-        for m in state["marks"].get(test, []):
-            w.writerow([protocols.PROTOCOLS[test]["name"], m["arm"], m["item"], m["section"], m["name"],
-                        f"{m['seconds']:.2f}", m["clock"], f"{m['unix_time']:.3f}"])
-    return path
+    for k in recorded_takes(state):
+        dst = Path(k["folder"])
+        if dst != Path(src_dir) and dst.exists():
+            shutil.copyfile(src, dst / "regions.json")

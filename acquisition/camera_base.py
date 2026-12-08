@@ -15,11 +15,15 @@ CSV row per frame:
 
 If writing fails (disk full, drive unplugged) the writer stops, keeps the error,
 and record_session.py ends the recording with a clear message instead of carrying on.
+
+A camera can record several takes one after another without being restarted
+(camera_service.py): each start_writer() begins a new folder with fresh counts.
 """
 import csv
 import queue
 import threading
 import time
+from collections import deque
 
 CSV_FIELDS = [
     "frame", "device_index", "timestamp_us", "system_timestamp_us",
@@ -41,6 +45,8 @@ class CameraBase:
         self.profile = {}
         self.factory_intrinsics = None
         self.latest = None               # newest JPEG, for the preview
+        self.latest_n = 0                # how many frames have arrived (tells the preview a frame is new)
+        self.arrivals = deque(maxlen=90)  # when the last frames arrived, to measure the live frame rate
         self.recording = False
         self.queue = queue.Queue()
         self.frames_written = 0
@@ -64,11 +70,16 @@ class CameraBase:
                   global_timestamp_us="", host_time_ns=None):
         """Called by the camera type for every new frame. Must return quickly."""
         self.latest = jpeg
+        self.latest_n += 1
+        self.arrivals.append(time.monotonic())
         if self.recording and self.error is None:
             self.queue.put((jpeg, device_index, timestamp_us, system_timestamp_us, global_timestamp_us,
                             host_time_ns if host_time_ns is not None else time.time_ns()))
 
     def start_writer(self, session_dir):
+        self.queue = queue.Queue()       # a fresh queue and counts for every take
+        self.frames_written = 0
+        self.error = None
         self.video_path = session_dir / f"{self.name}.mjpeg"
         self.csv_path = session_dir / f"{self.name}_frames.csv"
         self.thread = threading.Thread(target=self._write, name=f"writer-{self.label}", daemon=True)
@@ -103,6 +114,14 @@ class CameraBase:
         if self.thread is not None:
             self.queue.put(None)
             self.thread.join()
+            self.thread = None
+
+    def live_fps(self):
+        """Frames per second arriving from the camera over the last few seconds (0 if none lately)."""
+        t = list(self.arrivals)
+        if len(t) < 2 or time.monotonic() - t[-1] > 1.0:
+            return 0.0
+        return (len(t) - 1) / (t[-1] - t[0])
 
     def summary(self):
         return {

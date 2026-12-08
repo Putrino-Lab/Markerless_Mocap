@@ -32,7 +32,7 @@ The goal is to measure arm, forearm and finger movement while a patient does the
 
 We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_works.md](docs/how_it_works.md) walks through every step: how MediaPipe is called, calibration, triangulation, filtering and angles, with the checks against FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why we moved away from FreeMoCap.
 
-**On session day,** double-click **`Start Mocap.bat`**: the [mocap app](docs/using_the_app.md) runs every step with buttons, from checking the cameras to the results, records the ARAT and FMA-UE separately with the time each item starts, and saves the session as it goes so anyone can pick it up. [docs/session_day.md](docs/session_day.md) has the same steps as commands.
+**On session day,** double-click **`Start Mocap.bat`**: the [mocap app](docs/using_the_app.md) runs every step with buttons, from checking the cameras to the results, with the cameras' live view in the page. It records the FMA-UE (and the ARAT) task by task, with as many takes per task as needed and the PT's scores for each take, and writes one labelled joint-angle file per take. It saves the session as it goes so anyone can pick it up. [docs/session_day.md](docs/session_day.md) has the same steps as commands.
 
 ## What's here
 

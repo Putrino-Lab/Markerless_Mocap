@@ -13,9 +13,11 @@ header { display: flex; align-items: center; gap: 16px; padding: 12px 24px; back
 #session-chip b { color: var(--ink); font-weight: 600; }
 .header-actions { display: flex; gap: 8px; }
 #practice { background: var(--check-bg); color: var(--check); text-align: center; padding: 6px; font-weight: 600; }
-main { padding: 20px 24px 40px; max-width: 1400px; margin: 0 auto; }
-#work { display: grid; grid-template-columns: minmax(380px, 1fr) minmax(420px, 1.15fr); gap: 20px; align-items: start; }
-@media (max-width: 1000px) { #work { grid-template-columns: 1fr; } }
+main { padding: 16px 20px 40px; max-width: 1900px; margin: 0 auto; }
+#start { max-width: 900px; margin: 0 auto; }
+#work { display: grid; grid-template-columns: 290px minmax(430px, 1fr) minmax(360px, 0.95fr); gap: 18px; align-items: start; }
+@media (max-width: 1250px) { #work { grid-template-columns: 260px 1fr; } #live { grid-column: 2; grid-row: 1; position: static; } #panel { grid-column: 2; } #steps { grid-row: 1 / span 2; } }
+@media (max-width: 800px) { #work { grid-template-columns: 1fr; } #steps, #live, #panel { grid-column: 1; grid-row: auto; } }
 button { font: inherit; border-radius: 8px; border: 1px solid var(--line); background: var(--card); padding: 8px 14px; cursor: pointer; color: var(--ink); }
 button.primary { background: var(--run); border-color: var(--run); color: #fff; font-weight: 600; }
 button.danger { background: var(--problem); border-color: var(--problem); color: #fff; font-weight: 600; }
@@ -58,7 +60,10 @@ h3 { font-size: 16px; margin: 18px 0 8px; font-weight: 600; }
 .tag.fma-ue { background: var(--fma-bg); color: var(--fma); }
 .floor { margin-top: 8px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
 .floor input { width: 80px; padding: 4px 8px; }
-#panel { position: sticky; top: 76px; }
+#live { position: sticky; top: 70px; }
+#steps { position: sticky; top: 70px; max-height: calc(100vh - 84px); overflow-y: auto; padding-right: 4px; overscroll-behavior: contain; }
+@media (max-width: 800px) { #steps { position: static; max-height: none; } }
+[hidden] { display: none !important; }
 #panel .card { margin-bottom: 12px; }
 .timer { font-size: 56px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
 .bar { height: 10px; background: var(--bg); border-radius: 5px; overflow: hidden; margin: 10px 0; }
@@ -90,3 +95,91 @@ footer button { font-size: 13px; padding: 4px 10px; }
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 80vw; }
 #toast.show { opacity: 1; }
 .tests .hint { margin: 0; display: inline; }
+
+/* ------------------------------------------------------------ start form */
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 20px; }
+.form-grid .form-row { max-width: none; }
+.form-grid .wide { grid-column: 1 / -1; }
+.form-row .note { font-size: 13px; color: var(--muted); }
+fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 16px 4px; margin: 0 0 14px; }
+legend { font-weight: 600; font-size: 14px; padding: 0 6px; }
+
+/* ------------------------------------------------------------ steps column and nested tasks */
+#steps .step { grid-template-columns: 28px 1fr auto; padding: 10px 12px; gap: 10px; }
+#steps .num { width: 26px; height: 26px; font-size: 13px; }
+#steps .step-sum { font-size: 13px; }
+.tasks { margin: -4px 0 10px 12px; padding-left: 10px; border-left: 2px solid var(--line); }
+.tasks .section-name { margin: 8px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.task-row { display: grid; grid-template-columns: 12px 1fr auto; gap: 8px; align-items: center; width: 100%; text-align: left;
+  padding: 5px 8px; margin-bottom: 2px; border-color: transparent; background: transparent; font-size: 14px; border-radius: 6px; }
+.task-row:hover { background: var(--card); border-color: var(--line); }
+.task-row.current { background: var(--card); border-color: var(--run); box-shadow: inset 3px 0 0 var(--run); }
+.task-row .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #b9b6ae; }
+.dot.taken { border-color: var(--run); background: var(--run-bg); }
+.dot.scored { border-color: var(--ok); background: var(--ok); }
+.dot.rec { border-color: var(--problem); background: var(--problem); animation: pulse 1s infinite; }
+
+/* ------------------------------------------------------------ the task recorder */
+.rec-top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.rec-top h2 { margin: 0; }
+.totals { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
+.total { font-size: 13px; padding: 2px 9px; border-radius: 999px; background: var(--bg); color: var(--muted); font-variant-numeric: tabular-nums; }
+.total.main { background: var(--fma-bg); color: var(--fma); font-weight: 600; }
+.total.arat.main { background: var(--arat-bg); color: var(--arat); }
+.eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.task-name { font-size: 26px; font-weight: 650; margin: 2px 0 4px; line-height: 1.2; }
+.how { margin: 0 0 14px; color: var(--ink); }
+.rec-controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 4px 0 16px; }
+.rec-btn { background: var(--problem); border-color: var(--problem); color: #fff; font-weight: 650; font-size: 20px; padding: 14px 26px; border-radius: 999px; }
+.rec-btn::before { content: ""; display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: #fff; margin-right: 10px; vertical-align: -1px; }
+.stop-btn { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 650; font-size: 20px; padding: 14px 26px; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.stop-btn::before { content: ""; display: inline-block; width: 13px; height: 13px; background: #fff; margin-right: 10px; vertical-align: -1px; }
+.takes { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.take { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.take > button { border: 0; background: transparent; padding: 6px 10px; font-size: 14px; }
+.take > button.x { color: var(--muted); padding: 6px 9px; border-left: 1px solid var(--line); border-radius: 0 8px 8px 0; font-size: 13px; }
+.take.sel { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
+.take.discarded > button:first-child { text-decoration: line-through; color: var(--muted); }
+.take.recording { border-color: var(--problem); box-shadow: 0 0 0 1px var(--problem); }
+.take .st { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--ok); }
+.take .st.check { background: var(--check); } .take .st.problem { background: var(--problem); } .take .st.none { background: #b9b6ae; }
+.score-head { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 6px; }
+.score-head .hint { margin: 0; }
+.score-head h3 { margin: 0; }
+.score-grid { display: grid; gap: 6px; }
+.score-row { display: grid; grid-template-columns: minmax(130px, 1fr) auto; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.score-row.tall { grid-template-columns: 1fr; }
+.score-row .iname { font-weight: 600; font-size: 15px; }
+.opts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.opt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 6px 8px; min-width: 64px; line-height: 1.2; }
+.opt b { font-size: 20px; }
+.opt span { font-size: 12px; color: var(--muted); text-align: center; }
+.opt.on { background: var(--fma); border-color: var(--fma); color: #fff; }
+.opt.on span { color: #e6f5f0; }
+.arat .opt.on { background: var(--arat); border-color: var(--arat); }
+.opts.compact .opt { min-width: 52px; }
+.scale-head { display: grid; grid-template-columns: minmax(130px, 1fr) auto; gap: 10px; font-size: 12px; color: var(--muted); }
+.scale-head .opts span { text-align: center; }
+.nav-row { display: flex; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.nav-row .primary { margin-left: auto; }
+.muted { color: var(--muted); }
+
+/* ------------------------------------------------------------ live view */
+.live-card { padding: 14px 14px 10px; }
+#live-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+#live-head h2 { margin: 0; flex: 1; font-size: 18px; }
+#rec-banner { background: var(--problem); color: #fff; font-weight: 650; padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+#rec-banner::before { content: "● "; animation: pulse 1s infinite; }
+#tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+#tiles.recording .tile { outline: 3px solid var(--problem); outline-offset: -3px; }
+.tile { position: relative; margin: 0; background: #111; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; cursor: zoom-in; }
+.tile.big { grid-column: 1 / -1; cursor: zoom-out; }
+.tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.tile figcaption { position: absolute; left: 6px; top: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 12px; padding: 1px 7px; border-radius: 6px; font-variant-numeric: tabular-nums; }
+.tile figcaption.bad { background: var(--problem); }
+.live-off { text-align: center; padding: 30px 10px; color: var(--muted); background: var(--bg); border-radius: 8px; }
+#live-foot { font-size: 13px; color: var(--muted); margin-top: 8px; }
+#live-foot pre { white-space: pre-wrap; font: 12px/1.4 Consolas, ui-monospace, monospace; margin: 6px 0 0; color: var(--problem); }
+.rec-btn.quiet { background: var(--card); color: var(--problem); font-size: 16px; padding: 10px 18px; }
+.rec-btn.quiet::before { background: var(--problem); }

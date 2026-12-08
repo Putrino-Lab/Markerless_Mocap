@@ -1,6 +1,7 @@
 """The app's session logic: IDs, steps, commands and how outputs become verdicts.
 The output samples are from real sessions (Dec 1 and 2, 2026)."""
 import csv
+import json
 import sys
 from pathlib import Path
 
@@ -22,12 +23,20 @@ def test_study_ids():
     assert ses.check_id("John Smith") and ses.check_id("") and ses.check_id("a/b")
 
 
-def test_both_tests_have_their_items():
-    assert len(protocols.ARAT["items"]) == 19                       # 6 grasp, 4 grip, 6 pinch, 3 gross
-    assert [s for _, s, _ in protocols.ARAT["items"]].count("Pinch") == 6
-    motor = [i for i in protocols.FMA_UE["items"] if not i[1].startswith("H-J")]
-    assert len(motor) == 24 and len(protocols.FMA_UE["items"]) == 27
-    ids = [i for p in protocols.PROTOCOLS.values() for i, _, _ in p["items"]]
+def test_both_tests_have_their_tasks_and_scores():
+    fma = protocols.items("fma-ue")
+    motor = [i for i, (t, it) in fma.items() if it["part"] in ("A.I", "A.II", "A.III", "A.IV", "A.V", "B", "C", "D")]
+    assert len(motor) == 33 and len(protocols.FMA_UE["tasks"]) == 26
+    assert len(protocols.items("arat")) == 19 and len(protocols.ARAT["tasks"]) == 19
+    top = {i: max(o["value"] for o in it["options"]) for i, (t, it) in fma.items()}
+    totals = {t["name"]: (t["score"], t["max"]) for t in protocols.totals("fma-ue", top)}
+    assert totals["Motor A-D"] == (66, 66) and totals["A"] == (36, 36) and totals["H"] == (12, 12)
+    top["a4-flexion-180"] = 1                                       # part IV not full: part V counts 0
+    assert {t["name"]: t["score"] for t in protocols.totals("fma-ue", top)}["A"] == 33
+    assert {t["name"]: t["score"] for t in protocols.totals("arat", {i: 3 for i in protocols.items("arat")})}[
+        "Total"] == 57
+    assert protocols.valid_score("fma-ue", "a1-flexors", 2) and not protocols.valid_score("fma-ue", "a1-flexors", 1)
+    ids = [i for p in protocols.PROTOCOLS.values() for i in protocols.items(p["key"])]
     assert len(ids) == len(set(ids))
 
 
@@ -38,16 +47,16 @@ def test_session_steps_and_commands(settings, tmp_path):
     assert ids == ["cameras", "aim", "calib-start", "record-arat", "record-fma-ue", "calib-end", "calibrate",
                    "regions", "process", "results"]
     blocked = {s["id"]: s["blocked"] for s in ses.steps(st)}
-    assert blocked["calibrate"] and blocked["process"] and not blocked["record-arat"]
+    assert blocked["calibrate"] and blocked["process"] and blocked["regions"]
 
     stop = tmp_path / "stop"
-    rec = ses.commands(settings, st, "record-fma-ue", stop)
-    assert rec[0]["args"][:2] == ["--label", "P001-v1_fma-ue"] and "--stop-file" in rec[0]["args"]
-    assert "--seconds" not in rec[0]["args"] and rec[1]["args"] == ["{folder}"]
-    cal = ses.commands(settings, st, "calib-start", stop)[0]["args"]
-    assert cal[cal.index("--seconds") + 1] == "90"
+    assert ses.commands(settings, st, "record-fma-ue", stop) == []          # recorded task by task instead
+    cal = ses.commands(settings, st, "calib-start", stop)
+    assert cal[0]["env"] == "service" and cal[0]["seconds"] == 90 and cal[0]["folder_label"] == "P001-v1_calib-start"
+    assert cal[1]["args"] == ["{folder}"]
+    assert ses.commands(settings, st, "aim", stop)[0]["kind"] == "live"
 
-    st["recordings"] = {"calib-start": "/r/start", "calib-end": "/r/end", "arat": "/r/arat"}
+    st["recordings"] = {"calib-start": "/r/start", "calib-end": "/r/end"}
     cmds = ses.commands(settings, st, "calibrate", stop)
     assert [c["name"] for c in cmds] == ["calib-end", "calib-start"]
     assert cmds[1]["args"] == ["/r/start", "--floor", "87", "--compare", "/r/end"]
@@ -55,7 +64,7 @@ def test_session_steps_and_commands(settings, tmp_path):
     failed = [ses.verdict("problem", "x", calibrated={"calib-end": None})]
     assert "--compare" not in ses.adjust(cmds[1], failed, None)["args"]
     # nothing recorded: the check is skipped
-    assert ses.adjust(rec[1], [], None) is None and ses.adjust(rec[1], [], "/r/f")["args"] == ["/r/f"]
+    assert ses.adjust(cal[1], [], None) is None and ses.adjust(cal[1], [], "/r/f")["args"] == ["/r/f"]
 
 
 def test_windows_command_activates_the_right_environment(settings, tmp_path, monkeypatch):
@@ -163,19 +172,83 @@ def test_camera_and_box_checks():
     assert ses.parse("regions", boxes, 0, dict(args=["/r/arat"]))["status"] == "check"
 
 
-def test_item_marks_file(settings, tmp_path):
-    st = ses.new_session(settings, "P002", 2, ["arat"])
-    folder = tmp_path / "rec"
-    folder.mkdir()
-    st["recordings"]["arat"] = str(folder)
-    st["arm"]["arat"] = "right"
-    ses.add_mark(st, "arat", "grasp-1", 12.34, 1796300000.0)
-    ses.add_mark(st, "arat", "break", 40.0, 1796300027.7)
-    rows = list(csv.DictReader(open(ses.write_marks(st, "arat"), encoding="utf-8")))
-    assert rows[0]["item"] == "Block, 10 cm cube" and rows[0]["arm"] == "right" and rows[0]["test"] == "ARAT"
-    assert rows[1]["item_id"] == "break"
-    with pytest.raises(KeyError):
-        ses.add_mark(st, "arat", "c-grasp-a", 1, 1)                     # an FMA-UE item, not ARAT
+def recorded(settings, st, test, task, seconds=12.5, status="ok"):
+    """A take as if the camera service had recorded it."""
+    k = ses.new_take(settings, st, test, task)
+    Path(k["folder"]).mkdir(parents=True)
+    ses.begin_take(settings, st, k)
+    return ses.finish_take(settings, st, test, k["id"], dict(duration_s=seconds, status=status,
+                           stop_reason="stopped from the app",
+                           cameras=[dict(label="cam1", frames=375, fps=30.0, dropped=0)]))
+
+
+def test_takes_scores_and_files(settings):
+    st = ses.new_session(settings, "P002", 2, ["fma-ue"], "OG",
+                         dict(age=93, sex="female", condition="Stroke", affected_side="right"), "Jane Doe")
+    assert st["arm"]["fma-ue"] == "right"                           # from the affected side
+    t1 = recorded(settings, st, "fma-ue", "a2-flexor-synergy")
+    t2 = recorded(settings, st, "fma-ue", "a2-flexor-synergy", 9.0, "check")
+    assert (t1["id"], t2["id"], t2["n"]) == ("R_a2-flexor-synergy_t1", "R_a2-flexor-synergy_t2", 2)
+    assert Path(t2["folder"]).parent.parent.name.endswith("_P002-v2_fma-ue")
+    ses.set_score(settings, st, "fma-ue", t1["id"], "a2-elbow-flexion", 1)
+    ses.set_score(settings, st, "fma-ue", t2["id"], "a2-elbow-flexion", 2)
+    ses.set_score(settings, st, "fma-ue", t2["id"], "a2-supination", 0)
+    ses.set_score(settings, st, "fma-ue", "", "a1-flexors", 2)       # scored without a recording
+    with pytest.raises(ValueError):
+        ses.set_score(settings, st, "fma-ue", t1["id"], "a3-lumbar", 1)       # another task's item
+    with pytest.raises(ValueError):
+        ses.set_score(settings, st, "fma-ue", t1["id"], "a2-elbow-flexion", 3)
+    assert ses.best_scores(st, "fma-ue", "right") == {"a2-elbow-flexion": 2, "a2-supination": 0, "a1-flexors": 2}
+    ses.discard_take(settings, st, "fma-ue", t2["id"])                # a discarded take doesn't count
+    assert ses.best_scores(st, "fma-ue", "right")["a2-elbow-flexion"] == 1
+    ses.discard_take(settings, st, "fma-ue", t2["id"], False)
+    step = next(s for s in ses.steps(st) if s["id"] == "record-fma-ue")
+    assert step["status"] == "check" and "1/21 tasks recorded" in step["summary"] and "Motor A-D 4/66" in step["summary"]
+
+    folder = Path(st["assessments"]["fma-ue"]["folder"])
+    doc = json.loads((folder / "assessment.json").read_text())
+    assert doc["patient"]["age"] == "90+" and doc["totals"]["right"][4]["score"] == 4
+    rows = list(csv.DictReader(open(folder / "scores.csv", encoding="utf-8")))
+    assert {(r["take_id"], r["item_id"], r["score"]) for r in rows if r["score"]} == {
+        ("R_a2-flexor-synergy_t1", "a2-elbow-flexion", "1"), ("R_a2-flexor-synergy_t2", "a2-elbow-flexion", "2"),
+        ("R_a2-flexor-synergy_t2", "a2-supination", "0"), ("R_a1-reflexes_scores", "a1-flexors", "2")}
+    label = json.loads((Path(t2["folder"]) / "take.json").read_text())
+    assert label["task_id"] == "a2-flexor-synergy" and label["scores"]["a2-elbow-flexion"] == 2 and label["kept"]
+    # the name is only in the key file
+    assert ses.name_for(settings, "P002") == "Jane Doe"
+    for p in list(folder.rglob("*")) + [settings.sessions_dir / f"{st['key']}.json"]:
+        if p.is_file():
+            assert "Jane" not in p.read_text(encoding="utf-8", errors="ignore"), p
+
+    st["arm"]["fma-ue"] = "left"                                     # the other arm starts its own takes
+    assert recorded(settings, st, "fma-ue", "a2-flexor-synergy")["id"] == "L_a2-flexor-synergy_t1"
+    cmds = ses.commands(settings, dict(st, calibration_used="/cal"), "process", "x")
+    assert [c["parse"] for c in cmds] == ["process"] * 3 + ["export", "check_tracking"]
+    assert ses.longest_take(st)["id"] == "R_a2-flexor-synergy_t1"
+
+
+def test_participant_key_and_suggestions(settings):
+    assert ses.suggest(settings, "Ann Lee")["study_id"] == "P001"
+    ses.new_session(settings, "P001", 1, ["fma-ue"], name="Ann Lee")
+    ses.new_session(settings, "P007", 1, ["fma-ue"])
+    s = ses.suggest(settings, "ann  lee")
+    assert s["study_id"] == "P001" and s["known"] and s["visit"] == 1        # today's session: same visit
+    assert ses.suggest(settings, "Bo Kim")["study_id"] == "P008"
+    with pytest.raises(ValueError):                                     # same name, another study ID
+        ses.new_session(settings, "P009", 1, ["fma-ue"], name="Ann Lee")
+    with pytest.raises(ValueError):
+        ses.new_session(settings, "P010", 1, ["fma-ue"], patient=dict(age="54 years"))
+
+
+def test_older_sessions_open(settings, tmp_path):
+    old = dict(version=1, key="2026-12-01_P005-v1", study_id="P005", visit=1, date="2026-12-01", operator="OG",
+               tests=["fma-ue"], recordings={"calib-start": "/r/cal", "fma-ue": str(tmp_path / "x_fma-ue")},
+               previous_recordings=[], calibrated={}, calibration_used=None, steps={"record-fma-ue": {}},
+               marks={"fma-ue": []}, arm={"fma-ue": "right"}, floor_seconds=87.0)
+    st = ses.migrate(old)
+    k = ses.takes(st, "fma-ue")[0]
+    assert k["task"] == "whole" and k["folder"].endswith("x_fma-ue") and "fma-ue" not in st["recordings"]
+    assert next(s for s in ses.steps(st) if s["id"] == "record-fma-ue")["summary"].endswith("· 1 take")
 
 
 def test_optional_test_added_and_removed(settings):
@@ -186,10 +259,11 @@ def test_optional_test_added_and_removed(settings):
     assert st["tests"] == ["fma-ue"]
     with pytest.raises(ValueError):
         ses.set_test(settings, st, "fma-ue", False)                     # the last test stays
-    st["recordings"]["fma-ue"] = "somewhere"
     ses.set_test(settings, st, "arat", True)
+    st["arm"]["fma-ue"] = "right"
+    ses.set_score(settings, st, "fma-ue", "", "a1-flexors", 0)
     with pytest.raises(ValueError):
-        ses.set_test(settings, st, "fma-ue", False)                     # recorded: stays
+        ses.set_test(settings, st, "fma-ue", False)                     # has scores: stays
     assert ses.load(settings.sessions_dir / f"{st['key']}.json")["tests"] == ["fma-ue", "arat"]
 
 

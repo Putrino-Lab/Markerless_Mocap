@@ -74,6 +74,24 @@ def find_cameras(args):
     return cams, keep
 
 
+def open_cameras(args):
+    """Find every camera, put them in label order, print each one's mode and check the drive."""
+    cameras, keep = find_cameras(args)
+    if not cameras:
+        raise SystemExit("No cameras found. Run acquisition\\check_devices.py, and close Orbbec Viewer and "
+                         "Azure Kinect Viewer if they're open.")
+    cameras.sort(key=lambda c: (int("".join(ch for ch in c.label if ch.isdigit()) or 999), c.label))
+    labels = [c.label for c in cameras]
+    if len(set(labels)) != len(labels):
+        raise SystemExit(f"Two cameras share a label ({labels}). Fix config/cameras.toml.")
+    for cam in cameras:
+        p = cam.profile
+        print(f"{cam.label} {cam.serial} ({cam.model}): {p['width']}x{p['height']} @ {p['fps']} fps {p['format']}, "
+              f"sync {cam.sync_mode}")
+    check_drive(args.out, len(cameras), args.allow_removable)
+    return cameras, keep
+
+
 def is_removable(path):
     """True if path is on a removable drive (Windows). False when unsure."""
     if sys.platform != "win32":
@@ -148,19 +166,7 @@ def make_session_dir(out, label):
 def record(args):
     if args.aim and args.no_preview:
         raise SystemExit("--aim needs the preview window, so leave out --no-preview.")
-    cameras, keep = find_cameras(args)
-    if not cameras:
-        raise SystemExit("No cameras found. Run acquisition\\check_devices.py, and close Orbbec Viewer and "
-                         "Azure Kinect Viewer if they're open.")
-    cameras.sort(key=lambda c: (int("".join(ch for ch in c.label if ch.isdigit()) or 999), c.label))
-    labels = [c.label for c in cameras]
-    if len(set(labels)) != len(labels):
-        raise SystemExit(f"Two cameras share a label ({labels}). Fix config/cameras.toml.")
-    for cam in cameras:
-        p = cam.profile
-        print(f"{cam.label} {cam.serial} ({cam.model}): {p['width']}x{p['height']} @ {p['fps']} fps {p['format']}, "
-              f"sync {cam.sync_mode}")
-    check_drive(args.out, len(cameras), args.allow_removable)
+    cameras, keep = open_cameras(args)
 
     trigger, pulses_at_start = None, None
     if args.trigger:

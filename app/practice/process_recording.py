@@ -16,4 +16,10 @@ print("[3/6] 3D points")
 (out / "summary.txt").write_text("summary\n")
 rows = ["frame,R_arm_3d,L_arm_3d"] + [f"{i},{int(i % 10 != 0)},{int(i % 4 != 0)}" for i in range(100)]
 (out / "quality.csv").write_text("\n".join(rows) + "\n")
+cols = ["R_elbow_flexion_deg", "L_elbow_flexion_deg", "R_shoulder_elevation_deg", "L_shoulder_elevation_deg"]
+lines = ["frame,seconds,clock_time," + ",".join(cols)]
+for i in range(30):
+    lines.append(f"{i},{i / 30:.3f},practice," + ",".join(f"{40 + 30 * (i / 30) + 5 * j:.1f}" for j in range(len(cols))))
+(out / "angles.csv").write_text("\n".join(lines) + "\n")
+(out / "run_info.json").write_text('{"practice": true}')
 print(f"Saved {out}")
