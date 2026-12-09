@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from camera_base import CameraBase
+from camera_base import CameraBase, CameraStartError
 from cameras import label_for
 
 RESOLUTIONS = {(1280, 720): "RES_720P", (1920, 1080): "RES_1080P", (2560, 1440): "RES_1440P",
@@ -116,7 +116,10 @@ class KinectCamera(CameraBase):
                            getattr(cap, "color_timestamp_usec", ""), host_ns // 1000, "", host_ns)
 
     def start(self):
-        self.k4a.start()
+        try:
+            self.k4a.start()
+        except Exception as e:
+            raise CameraStartError(self, e) from e
         self._running = True
         self._thread = threading.Thread(target=self._run, name=f"kinect-{self.label}", daemon=True)
         self._thread.start()

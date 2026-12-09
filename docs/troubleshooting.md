@@ -14,7 +14,18 @@ When doing any of this, hold the camera steady and unplug at the laptop end wher
 
 ## "WARNING: not on USB 3"
 
-The camera is connected at USB 2 speed. It may still record, but use a port directly on the laptop, or another cable. Usually a marginal cable or connector.
+The camera is connected at USB 2 speed. It may still record, but use a port directly on the laptop, or another cable. Usually a marginal cable or connector. Seen on Dec 8, 2026: cam1 on a USB 2 connection wouldn't start at all, while cam2 had recorded fine on the same connection the week before, so don't count on USB 2.
+
+## Every camera fails to start ("HResult 0xc00d36ff")
+
+The cameras are found, but starting the video fails with `streamReader_->ReadSample(...) returned: HResult 0xc00d36ff` (or another `HResult`). That message comes from Windows' camera system (Media Foundation), not from our code. Seen on Dec 8, 2026, on every Femto Mega in every mode, depth included.
+
+1. Open the Windows **Camera** app. If the laptop's own camera is black or fails too, the problem is Windows, not the Femto Megas.
+2. Settings > Windows Update: if an update is part-way through installing (on Dec 8 it was "Windows 11, version 25H2 – Installing 71%"), let it finish and restart. Then Settings > Windows Update > Pause updates, so it doesn't happen on a session day.
+3. Settings > Privacy & security > Camera: camera access, app access and desktop app access all on.
+4. Still failing: restart the **Windows Camera Frame Server** service (services.msc, needs an administrator).
+
+`python tools\orbbec_start_check.py` (in mocap-capture, app closed) tries each Femto Mega alone in several modes. One camera failing is that camera or its cable; every camera failing the same way is Windows.
 
 ## The recording stopped with "writing failed"
 

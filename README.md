@@ -42,7 +42,7 @@ We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_work
 | `acquisition/` | Find cameras, record from all of them at once, check a recording, export videos |
 | `processing/` | Calibrate, run MediaPipe, build and filter the 3D skeleton, joint angles, viewer and demo video |
 | `hardware/` | The Arduino trigger box for hardware sync (sketch and wiring) |
-| `tools/` | Rescue a recording from a damaged flash drive |
+| `tools/` | Rescue a recording from a damaged flash drive; check which Orbbec cameras and modes will start |
 | `config/` | Which camera is which (`cameras.toml`), Orbbec sync settings |
 | `envs/` | Conda environments: `capture.yml` for recording, `process.yml` for processing |
 | `docs/` | How it works, session-day checklist, camera setup, recording protocol, processing guide, troubleshooting |
@@ -109,7 +109,8 @@ Then open `<recording folder>\processed\viewer.html`. MediaPipe takes 1.5-2.5 ho
 | Piece | State |
 |---|---|
 | Recording from Orbbec Femto Mega | Working (tested Nov 2026, 2 cameras, 1080p30) |
-| Recording from Azure Kinect DK | Written; first test with the device pending |
+| Recording from Azure Kinect DK | Found and labelled cam3 (Dec 2026); first recording pending |
+| Mocap app: task-by-task FMA-UE/ARAT takes, PT scores, live view | Working with simulated cameras (tests); first real session pending |
 | Recording check, video export, flash-drive rescue | Working |
 | Triangulation | Working; matches FreeMoCap to 0.0002 mm on the same 2D points |
 | Calibration for 2-4 mixed cameras | Working; on the Nov 24 recording it matches the calibration made then to 0.01° and under 1 mm. Tested on 3 synthetic cameras |

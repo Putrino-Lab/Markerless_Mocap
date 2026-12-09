@@ -40,6 +40,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from camera_base import CameraStartError, slow_usb
 from cameras import DEFAULT_RECORDINGS_DIR
 
 WINDOW = "Recording preview (q or Esc to stop)"
@@ -88,8 +89,27 @@ def open_cameras(args):
         p = cam.profile
         print(f"{cam.label} {cam.serial} ({cam.model}): {p['width']}x{p['height']} @ {p['fps']} fps {p['format']}, "
               f"sync {cam.sync_mode}")
+        if slow_usb(getattr(cam, "connection", "")):
+            print(f"WARNING: {cam.label} is connected at {cam.connection}, not USB 3. Use a USB 3 port on the laptop "
+                  "itself, or another cable.")
     check_drive(args.out, len(cameras), args.allow_removable)
     return cameras, keep
+
+
+def start_all(cameras):
+    """Start every camera; if one won't, stop the ones already running and say which camera it was."""
+    started = []
+    try:
+        for cam in cameras:
+            cam.start()
+            started.append(cam)
+    except CameraStartError as e:
+        for cam in started:
+            try:
+                cam.stop()
+            except Exception:
+                pass
+        raise SystemExit(str(e)) from None
 
 
 def is_removable(path):
@@ -173,8 +193,7 @@ def record(args):
         from trigger import open_trigger
         trigger = open_trigger(args.trigger)
         print(f"Trigger: {trigger.version} on {trigger.port}")
-    for cam in cameras:
-        cam.start()
+    start_all(cameras)
     for k in keep:
         if hasattr(k, "enable_timestamp_sync"):
             k.enable_timestamp_sync()

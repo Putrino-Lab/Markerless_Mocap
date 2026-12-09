@@ -31,6 +31,32 @@ CSV_FIELDS = [
 ]
 
 
+PROBLEM = "Camera problem: "         # the app shows the lines from here on instead of a traceback
+
+
+def slow_usb(connection):
+    """True if a camera reports a USB connection slower than USB 3 (e.g. 'USB2.1')."""
+    conn = (connection or "").upper()
+    return conn.startswith("USB") and conn != "USB" and not conn.startswith("USB3")
+
+
+class CameraStartError(RuntimeError):
+    """A camera opened but its video wouldn't start. Says which camera, and what to try."""
+
+    def __init__(self, cam, err):
+        lines = [f"{PROBLEM}{cam.label} ({cam.model}, SN {cam.serial}) opened, but its video wouldn't start."]
+        conn = getattr(cam, "connection", "")
+        if slow_usb(conn):
+            lines.append(f"It is connected at {conn}, not USB 3: use a USB 3 port on the laptop itself, or another cable.")
+        text = str(err)
+        if "HResult" in text:
+            lines.append("That error comes from Windows' camera system. If the Windows Camera app can't show the "
+                         "laptop's own camera either, Windows is the problem, not the cameras "
+                         "(docs/troubleshooting.md, 'Every camera fails to start').")
+        lines.append(f"Details: {text.strip()}")
+        super().__init__("\n".join(lines))
+
+
 class CameraBase:
     kind = "camera"          # "orbbec", "kinect", "simulated"
 
