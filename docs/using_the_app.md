@@ -26,73 +26,111 @@ The same setup as the command line: Miniforge, the `mocap-capture` and `mocap-pr
 environments, and the camera drivers ([README](../README.md), "Install"). The app itself uses
 only Python's standard library, so it needs nothing extra.
 
+## The page
+
+Three columns: the steps on the left (a test's step opens into its list of tasks), what to do
+now in the middle, and the cameras' **live view** on the right. The live view replaces the old
+pop-up preview: while it's on, `acquisition/camera_service.py` keeps every camera streaming and
+the page shows a small picture from each, about 15 times a second, through the app
+(`/api/preview/<camera>.jpg`, which needs the page's token). Click a picture to make it bigger.
+
 ## What it does at each step
 
 | Step | Runs | Checks |
 |---|---|---|
-| Check the cameras | `acquisition/check_devices.py` | Every camera found, all on USB 3 |
-| Aim the cameras | `acquisition/record_session.py --aim` | Nothing recorded |
-| Start / end calibration | `record_session.py --label <ID>-v<visit>_calib-start --seconds 90`, then `check_session.py` | 30 fps, few dropped frames, cameras within half a frame |
-| Record the ARAT / FMA-UE | `record_session.py --label <ID>-v<visit>_arat` (or `_fma-ue`), then `check_session.py` | The same; plus item times saved |
+| Check the cameras | `acquisition/check_devices.py` (the live view turns off first: it needs the cameras to itself) | Every camera found, all on USB 3 |
+| Aim the cameras | Turns the live view on | Nothing recorded |
+| Start / end calibration | A 90-second take through the camera service into `<date>_<time>_<ID>-v<visit>_calib-start`, then `check_session.py` | 30 fps, few dropped frames, cameras within half a frame |
+| Record the FMA-UE / ARAT | Task by task: each Start/Stop is one take through the camera service | Each take's frame rate and dropped frames, straight away |
 | Calibrate the cameras | `processing/calibrate.py` on the end calibration, then on the start one with `--floor` and `--compare` | Leftover error, board square size, cameras not moved, camera heights |
-| Draw boxes | `processing/pick_regions.py` on the first test; the boxes are copied to the other tests | A box in every camera |
-| Process | `processing/process_recording.py` for each test with the chosen calibration, then `processing/check_tracking.py` | Each test processed; arm coverage; the cameras agree |
-| See the results | Opens `viewer.html`, `summary.txt`, `tracking_check.txt`, `item_marks.csv` | |
+| Draw boxes | `processing/pick_regions.py` on the longest take; the boxes are copied to every take | A box in every camera |
+| Process | `processing/process_recording.py` for every kept take not processed yet, then `processing/export_assessment.py` and `processing/check_tracking.py` (on the longest take) for each test | Each take processed; arm coverage; the cameras agree |
+| See the results | Opens the export folder, `takes_index.csv`, and each take's `viewer.html` and `summary.txt` | |
 
-Each recording runs in `mocap-capture` and each processing step in `mocap-process`, by
-activating the environment exactly as you would in a Miniforge Prompt.
+Calibration, the camera check and processing run as programs in `mocap-capture` or
+`mocap-process`, by activating the environment exactly as you would in a Miniforge Prompt. The
+camera service runs in `mocap-capture` too; it stops when the app closes.
 
 Green means fine, amber means fine but read the note, red means redo it. The rules are in
-`app/session.py` (`parse_*`), with the same thresholds the docs use: under 1.5 px leftover
-error is green and 1.5-2 px amber; under 1% dropped frames is green.
+`app/session.py` (`parse_*`) and `acquisition/camera_service.py` (`verdict`), with the same
+thresholds the docs use: under 1.5 px leftover error is green and 1.5-2 px amber; under 1%
+dropped frames is green.
 
-## ARAT and FMA-UE
+## Tasks, takes and scores
 
-Each test is its own recording (`..._arat`, `..._fma-ue`) with its own item list
-(`app/protocols.py`). The FMA-UE is ticked by default and the ARAT is optional: tick it on the
-start screen, or press **+ Add the ARAT** in the step list during the session. A test that
-hasn't been recorded can be taken out again from its step.
+The tests are in `app/protocols.py` as **tasks** (what the participant does in front of the
+cameras) and **items** (what's scored). Most tasks score one item; some score several from one
+movement, e.g. the FMA-UE flexor synergy scores six joints and finger-to-nose scores tremor,
+dysmetria and time.
 
-- **ARAT**: the 19 items of the standardized test (Yozbatiran et al. 2008): grasp 6, grip 4,
-  pinch 6, gross movement 3.
-- **FMA-UE**: the motor items A-D of the University of Gothenburg protocol, item by item
-  (24), then sensation, passive motion and joint pain (H-J) as one mark each.
+- **FMA-UE** (University of Gothenburg protocol, 2015): 26 tasks. Motor part A-D: 33 items,
+  max 66, scored 0/1/2 (the reflexes in A.I are 0 or 2). Sensation (H), passive joint motion and
+  joint pain (J) are listed too and are usually scored without a recording. The score buttons
+  carry short paraphrases of the protocol's descriptions; the protocol is the reference.
+- **ARAT** (Yozbatiran et al. 2008): 19 tasks of one item each, scored 0-3, max 57. Optional:
+  tick it on the start screen, or press **+ Add the ARAT** during the session.
 
-While a test records, the operator clicks each item as it starts (or presses the space bar
-for the next one), with the arm being tested. Skipped items stay unmarked. The times are
-saved to `item_marks.csv` in the recording folder:
+Each Start/Stop of a task is one **take**. A task can have any number of takes; each has its
+own scores (so every recording carries its own label), and any take can be discarded (its files
+are kept, but it's left out of processing, the export and the totals). Scores can also be given
+without a recording. The **totals** use each item's best score among the kept takes; part A.V
+counts only when part A.IV scored the full 6.
 
-| Column | |
-|---|---|
-| `test` | ARAT or FMA-UE |
-| `arm` | left, right or both |
-| `item_id`, `section`, `item` | e.g. `grasp-3`, Grasp, Block, 5 cm cube; `break` for pauses |
-| `seconds_from_start` | from the start of the recording |
-| `clock_time`, `unix_time` | when it was clicked; matches the frames' system timestamps |
+Everything is written as it changes:
 
-An item runs from its mark to the next mark. This is what lets each item's movement be
-analysed on its own.
+```
+recordings\<date>_<ID>-v<visit>_fma-ue\
+    assessment.json        participant details (no name), every take, its scores, the totals
+    scores.csv             one row per take and item: arm, task, take, item, score
+    takes\<date>_<time>_R_a2-flexor-synergy_t1\
+        session.json, cam*.mjpeg, cam*_frames.csv     the recording (as record_session.py makes)
+        take.json          the take's labels: test, arm, task, take number, kept, scores
+        processed\         after processing: angles.csv, points_3d.csv, viewer.html, ...
+    export\                after processing (processing/export_assessment.py):
+        fma-ue_right_a2-flexor-synergy_take1_angles.csv   one per kept take, labels on every row
+        all_takes_angles.csv                              every kept take in one table
+        takes_index.csv    one row per kept take: arm, section, task, take, duration, each item's
+                           score, the task's score and maximum, participant age, sex, condition
+```
+
+`processing/process_all.py` finds takes inside test folders too, skips discarded ones, and
+writes each test's export at the end.
+
+## Participant details and names
+
+The start screen asks for the name (optional), study ID, visit, age, sex, condition and
+affected side. The **name** is kept only in `Documents\mocap-work\participant_key.csv`, which
+links names to study IDs: typing a known name fills in its study ID and the next visit. It never
+goes into a folder name, a recording, the session file, the log or the export. Age, sex,
+condition and side go into `assessment.json`, `take.json` files and the export, with ages over 89
+written as 90+. Keep the key file on this laptop; never copy it with recordings or exports.
 
 ## Reproducibility
 
 - **Saved as it goes.** Each session is `Documents\mocap-work\sessions\<date>_<ID>-v<visit>.json`:
-  which recordings belong to it, every step's result, the calibration used, the item marks,
-  and the git version of the code. Reopen the app, pick the session, and carry on.
+  its calibrations, every take and score, every step's result, the calibration used, and the git
+  version of the code. Reopen the app, pick the session, and carry on. Sessions saved by the older
+  app (one continuous recording per test) open too: each recording becomes one take of a task
+  called "whole".
 - **A full log.** `<session>.log` next to it holds every command the app ran, exactly as run,
-  with all of its output and the item marks as they were clicked.
-- **Recordings replaced, not lost.** Recording a test again keeps the earlier folder and lists
-  it under `previous_recordings` in the session file.
-- **Study IDs only.** The app refuses anything that isn't a study-ID-like code, and anything that
-  looks like an MRN, because folder names use it.
+  with all of its output, every take started and stopped, and every score.
+- **Nothing deleted.** Recording a calibration again keeps the earlier folder (listed under
+  `previous_recordings`); a discarded take keeps its files.
+- **Study IDs only in file names.** The app refuses anything that isn't a study-ID-like code,
+  and anything that looks like an MRN.
 
 ## For developers
 
-- `app/mocap_app.py`: the local web server (127.0.0.1 only, with a per-run token) and the job
-  runner. One step runs at a time; Stop ends a recording cleanly through `record_session.py
-  --stop-file`, and ends other steps by stopping the process.
-- `app/session.py`: the session record, the steps, their commands and the output checks. No web
-  code, so it's tested directly (`tests/test_app.py`, with output from real sessions).
-- `app/protocols.py`: the ARAT and FMA-UE items. To add a test, add it here.
+- `app/mocap_app.py`: the local web server (127.0.0.1 only, with a per-run token), the job
+  runner, and `Cameras`, which starts and talks to the camera service. One step runs at a time.
+- `acquisition/camera_service.py`: keeps the cameras running, records takes on request
+  (`/start`, `/stop`, optionally timed), serves small live pictures (`/frame/<camera>`). It
+  listens on 127.0.0.1 with a token the app gives it, and stops when the app closes.
+- `app/session.py`: the session record, takes and scores, the steps, their commands and the
+  output checks. No web code, so it's tested directly (`tests/test_app.py`).
+- `app/protocols.py`: the tasks, items, score choices and totals. To add a test, add it here.
+- `processing/export_assessment.py`: the labelled joint-angle files.
 - `app/static/`: the page (plain HTML, CSS and JavaScript; nothing loaded from the internet).
 - `tests/test_app_e2e.py` clicks through a whole session in a headless browser with pretend
-  cameras (needs Playwright; skipped without it).
+  cameras (needs Playwright; skipped without it); `tests/test_camera_service.py` and
+  `tests/test_export_assessment.py` test the service and the export.

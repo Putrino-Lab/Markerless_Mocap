@@ -2,6 +2,7 @@
 import base64
 import csv
 import json
+import sys
 
 import numpy as np
 
@@ -95,8 +96,11 @@ def make_case(tmp_path, n_frames=360, n_cams=3, noise_px=0.7):
 
 def test_whole_pipeline(tmp_path):
     rec, fmc, X, flex = make_case(tmp_path)
+    console = sys.stdout
     out = process_recording.main([str(rec), "--calibration", str(tmp_path / "cal.toml"), "--from-freemocap", str(fmc),
                                   "--no-videos", "--out", str(tmp_path / "processed")])
+    assert sys.stdout is console                    # put back as it was, not swapped for sys.__stdout__
+    assert "[6/6] Viewer" in (out / "log.txt").read_text(encoding="utf-8")
     xyz = np.load(out / "points_3d.npy")
     err = np.linalg.norm(xyz - X, axis=-1)
     assert np.nanmedian(err[:, ARMS]) < 3 and np.nanmedian(err[:, RIGHT_HAND]) < 3        # mm

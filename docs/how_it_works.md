@@ -83,7 +83,7 @@ MediaPipe is a Python library. You give it an image, and it returns landmarks wi
 
 ```python
 import cv2
-import mediapipe as mp                       # mediapipe 0.10.14 (envs/process.yml)
+import mediapipe as mp                       # mediapipe 0.10.21 (envs/process.yml)
 
 holistic = mp.solutions.holistic.Holistic(
     static_image_mode=False,                 # video: track from frame to frame
@@ -230,8 +230,8 @@ These are vector angles on the body itself, not yet the ISB joint coordinate sys
 - **Accuracy of angles:**
   - bone-length spread of 10–25 mm, which a fitted body model (OpenSim inverse kinematics, through Pose2Sim) addresses;
   - a goniometer comparison to do.
-- **Models:** MediaPipe Holistic is pinned at 0.10.14. Next, compare the newer MediaPipe Tasks models and RTMPose on the same recordings.
-- **Clinical outputs:** per-item ARAT/FMA measures (item start/end marking) are next.
+- **Models:** MediaPipe Holistic is pinned at 0.10.21 (0.10.14, which FreeMoCap used, is no longer on PyPI). Next, compare the newer MediaPipe Tasks models and RTMPose on the same recordings.
+- **Clinical outputs:** the app now records each FMA-UE/ARAT task as its own takes with the PT's scores, and writes one labelled joint-angle file per take (`processing/export_assessment.py`). Per-task movement measures (range, peak speed, smoothness) are next.
 
 ## Function reference
 

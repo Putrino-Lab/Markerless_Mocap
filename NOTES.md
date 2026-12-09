@@ -10,7 +10,7 @@ commit. Test data is generated on the fly (see `tests/`).
   `python acquisition\record_session.py ...`. Folders are plain script folders, not packages;
   scripts import their neighbours by name.
 - Recording environment: `envs/capture.yml` (Python 3.11, pyorbbecsdk2, pyk4a, OpenCV, NumPy, pyserial).
-  Processing environment: `envs/process.yml` (MediaPipe 0.10.14, OpenCV contrib, SciPy, matplotlib).
+  Processing environment: `envs/process.yml` (MediaPipe 0.10.21, the last release with Holistic; OpenCV contrib, SciPy, matplotlib).
   Code must run on Python 3.11 with NumPy 1.26 (no f-strings that reuse their own quote character).
 - Camera labels come from `config/cameras.toml`; Orbbec sync modes from `config/orbbec_sync.json`.
 - A recording is a folder of `<label>_<serial>.mjpeg` + `<label>_<serial>_frames.csv` per camera and a

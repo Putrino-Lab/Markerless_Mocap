@@ -11,6 +11,7 @@
   <div class="brand">Mocap session</div>
   <div id="session-chip"></div>
   <div class="header-actions">
+    <button class="ghost" id="btn-details" type="button" hidden>Participant details</button>
     <button class="ghost" id="btn-guide" type="button">How this works</button>
     <button class="ghost" id="btn-switch" type="button" hidden>Switch session</button>
   </div>
@@ -19,8 +20,16 @@
 <main>
   <section id="start" hidden></section>
   <section id="work" hidden>
-    <div id="steps"></div>
-    <aside id="panel"></aside>
+    <nav id="steps" aria-label="Session steps"></nav>
+    <div id="panel"></div>
+    <aside id="live" aria-label="Live camera view">
+      <div class="card live-card">
+        <div id="live-head"></div>
+        <div id="rec-banner" hidden></div>
+        <div id="tiles"></div>
+        <div id="live-foot"></div>
+      </div>
+    </aside>
   </section>
 </main>
 <footer id="footer"></footer>

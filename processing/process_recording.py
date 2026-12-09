@@ -74,15 +74,21 @@ class Tee:
     def write(self, s):
         for st in self.streams:
             try:
-                st.write(s)
-            except UnicodeEncodeError:
-                st.write(s.encode("ascii", "replace").decode("ascii"))
-            st.flush()
+                try:
+                    st.write(s)
+                except UnicodeEncodeError:
+                    st.write(s.encode("ascii", "replace").decode("ascii"))
+                st.flush()
+            except OSError:
+                pass                           # a console that went away shouldn't stop processing; the log still gets it
         return len(s)
 
     def flush(self):
         for st in self.streams:
-            st.flush()
+            try:
+                st.flush()
+            except OSError:
+                pass
 
     def __getattr__(self, name):
         return getattr(self.streams[0], name)
@@ -176,7 +182,16 @@ def process(args):
     out = out_dir_for(recording, args.start, args.end, args.out)
     out.mkdir(parents=True, exist_ok=True)
     log = open(out / "log.txt", "a", encoding="utf-8")
-    sys.stdout = Tee(sys.__stdout__, log)
+    before = sys.stdout                    # put back whatever was there, not sys.__stdout__ (gone in some Windows consoles)
+    sys.stdout = Tee(before, log)
+    try:
+        return _process(args, recording, out)
+    finally:
+        sys.stdout = before
+        log.close()
+
+
+def _process(args, recording, out):
     print(f"\n===== {datetime.now():%Y-%m-%d %H:%M} process_recording {' '.join(sys.argv[1:])}")
     t_start = time.time()
 
@@ -262,8 +277,6 @@ def process(args):
         import make_demo_video
         make_demo_video.make_demo(out, recording=recording)
     print(f"\nDone in {(time.time() - t_start) / 60:.1f} min. Open {out / 'viewer.html'}")
-    sys.stdout = sys.__stdout__
-    log.close()
     return out
 
 

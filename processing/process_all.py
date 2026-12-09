@@ -20,11 +20,16 @@ Any other option is passed on to process_recording.py, e.g. --no-videos or --cut
 MediaPipe takes about 1-1.5 hours per 10 minutes of three cameras, so leave it running; if it
 stops, run the same command again and it carries on where it left off.
 
+Takes recorded task by task in the app (<test folder>\\takes\\...) are processed like any
+recording; discarded takes are skipped. Afterwards each test folder's joint-angle files are
+written again (export_assessment.py: one file per take, named by task, and takes_index.csv).
+
 At the end it lists every recording with how much of each arm it tracked in 3D, and saves the
 list as processing_<day>.csv in the recordings folder.
 """
 import argparse
 import csv
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -46,10 +51,22 @@ def day_of(folder):
 
 
 def recordings(base):
+    """Recording folders, and the takes the app saves inside each test folder (<test folder>/takes/*)."""
     base = Path(base)
     if not base.exists():
         raise SystemExit(f"There's no recordings folder at {base}.")
-    return sorted(d for d in base.iterdir() if d.is_dir() and (d / "session.json").exists())
+    found = [d for d in base.iterdir() if d.is_dir() and (d / "session.json").exists()]
+    found += [d for d in base.glob("*/takes/*") if d.is_dir() and (d / "session.json").exists()]
+    return sorted(found, key=lambda d: d.name)
+
+
+def discarded(folder):
+    """A take marked Discard in the app (take.json says so): left out."""
+    p = Path(folder) / "take.json"
+    try:
+        return p.exists() and not json.loads(p.read_text()).get("kept", True)
+    except ValueError:
+        return False
 
 
 def pick_day(folders, day):
@@ -74,7 +91,7 @@ def pick_calibration(folders):
 
 
 def to_process(folders):
-    return [d for d in folders if not any(w in label_of(d).lower() for w in SKIP_WORDS)]
+    return [d for d in folders if not any(w in label_of(d).lower() for w in SKIP_WORDS) and not discarded(d)]
 
 
 def share_regions(todo, folders):
@@ -127,6 +144,7 @@ def main(argv=None):
 
     import process_recording
     results = []
+    console = sys.stdout
     for i, rec in enumerate(todo, 1):
         done = (rec / "processed" / "run_info.json").exists()
         if done and not args.redo:
@@ -138,15 +156,22 @@ def main(argv=None):
             out = process_recording.main([str(rec), "--calibration", str(cal)] + passed_on)
             results.append((rec, "done", out))
         except KeyboardInterrupt:
-            sys.stdout = sys.__stdout__
+            sys.stdout = console
             print("\nStopped. Run the same command again to carry on.")
             raise
         except (SystemExit, Exception) as e:   # one bad recording shouldn't stop the rest
-            sys.stdout = sys.__stdout__
+            sys.stdout = console
             print(f"  FAILED: {e}")
             results.append((rec, f"failed: {e}", None))
         finally:
-            sys.stdout = sys.__stdout__
+            sys.stdout = console
+
+    tests = sorted({d.parent.parent for d in todo if d.parent.name == "takes" and (d.parent.parent / "assessment.json").exists()})
+    if tests:
+        import export_assessment
+        for folder in tests:
+            print()
+            export_assessment.export(folder)
 
     table = Path(args.base) / f"processing_{day}.csv"
     with open(table, "w", newline="") as f:

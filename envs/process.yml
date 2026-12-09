@@ -4,7 +4,9 @@
 #   conda activate mocap-process
 # The first line stops pip from counting packages in %APPDATA%\Python as already installed:
 # they're hidden once the environment is active, and MediaPipe then fails to load.
-# MediaPipe is pinned to 0.10.14, the last version with Holistic (what FreeMoCap uses).
+# MediaPipe is pinned to 0.10.21, the last release with Holistic (what FreeMoCap uses): releases from
+# 0.10.30 on dropped it, and 0.10.14 (FreeMoCap's) and older are no longer on PyPI. A laptop that
+# already has 0.10.14 can keep it; detect_2d.py writes the version into processed\keypoints_2d.json.
 # The other versions are the ones that already run together on the ARC laptop (FreeMoCap 1.8.2's).
 # MediaPipe brings opencv-contrib-python; don't also install opencv-python here.
 name: mocap-process
@@ -14,7 +16,7 @@ dependencies:
   - python=3.11
   - pip
   - pip:
-      - mediapipe==0.10.14
+      - mediapipe==0.10.21
       - jax==0.6.1
       - jaxlib==0.6.1
       - opencv-contrib-python==4.8.1.78

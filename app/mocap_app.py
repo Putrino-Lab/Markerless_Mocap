@@ -9,17 +9,23 @@ Start it by double-clicking "Start Mocap.bat" in the repo folder, or from a Mini
 It opens http://127.0.0.1:8765 in the browser. Keep the black window open while you work;
 closing it closes the app. Only this computer can reach the page.
 
+The cameras' live pictures are on the right of the page. While they're on, the cameras keep
+running (acquisition/camera_service.py) and each Start/Stop of a task saves one take, so a
+take starts the moment Start is pressed.
+
 Every command the app runs, and all its output, goes into the session's log
 (Documents\\mocap-work\\sessions\\<session>.log), and the session's progress is saved after
-every step, so anyone can reopen the app and carry on.
+every change, so anyone can reopen the app and carry on.
 
     --simulate 2    practice mode: pretend cameras, and quick practice versions of the camera
                     check, calibration, boxes and processing (app/practice); nothing is real data
     --port N        use another port if 8765 is taken
 """
 import argparse
+import http.client
 import json
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -30,9 +36,10 @@ import time
 import urllib.request
 import webbrowser
 from collections import deque
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import protocols  # noqa: E402
@@ -42,6 +49,8 @@ STATIC = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"app.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8",
                 "guide.html": "text/html; charset=utf-8"}
 RECORDING_PARSERS = ("record", "aim")
+READY = re.compile(r"Camera service ready on 127\.0\.0\.1:(\d+)")
+LABEL = re.compile(r"^cam\d+$")
 
 
 class Job:
@@ -78,22 +87,196 @@ class Job:
                     kind=self.cmds[self.index]["parse"] if self.cmds else None)
 
 
+class Cameras:
+    """The camera service: one program that keeps every camera running, records takes on request
+    and hands out small live pictures. Started by 'Turn on the cameras' (or any step that needs
+    them) and stopped by 'Turn off', by steps that need the cameras to themselves, and on exit."""
+
+    def __init__(self, app):
+        self.app = app
+        self.proc = None
+        self.port = None
+        self.token = None
+        self.state = "off"                  # off, starting, on, stopping, failed
+        self.lines = deque(maxlen=200)
+        self.error = None
+        self.cache = (0.0, None)
+        self.local = threading.local()
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self):
+        if self.running():
+            return
+        st = self.app.settings
+        args = ["--out", str(st.recordings_dir), "--exit-with-app"]
+        if st.simulate:
+            args += ["--simulate", str(st.simulate)]
+        cmd = dict(env="capture", script="acquisition/camera_service.py", args=args)
+        line, shell = ses.command_line(st, cmd)
+        self.token = secrets.token_urlsafe(18)
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", MOCAP_SERVICE_TOKEN=self.token)
+        kw = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, cwd=str(ses.REPO),
+                  env=env, shell=shell)
+        if os.name == "nt":
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+        else:
+            kw["start_new_session"] = True
+        st.recordings_dir.mkdir(parents=True, exist_ok=True)
+        self.lines.clear()
+        self.error, self.port, self.state = None, None, "starting"
+        self.app._log(f"\n----- {ses.now()} turning the cameras on\n$ "
+                      f"{line if isinstance(line, str) else subprocess.list2cmdline(line)}")
+        try:
+            self.proc = subprocess.Popen(line, **kw)
+        except OSError as e:
+            self.state, self.error = "failed", f"Couldn't start the cameras: {e}"
+            return
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+
+    def _read(self, proc):
+        for raw in iter(proc.stdout.readline, b""):
+            text = raw.decode("utf-8", "replace").rstrip("\r\n")
+            self.lines.append(text)
+            self.app._log(f"[cameras] {text}")
+            m = READY.search(text)
+            if m:
+                self.port, self.state = int(m.group(1)), "on"
+        rc = proc.wait()
+        if self.proc is proc:
+            stopping = self.state == "stopping"
+            self.state, self.port = ("off" if stopping or rc == 0 else "failed"), None
+            if self.state == "failed":
+                tail = [ln for ln in self.lines if ln.strip()][-4:]
+                self.error = " ".join(tail) or f"The cameras stopped (exit {rc})."
+            self.app._log(f"[cameras] stopped (exit {rc})")
+            self.app._cameras_gone()
+
+    def wait_ready(self, timeout=45, should_stop=lambda: False):
+        end = time.time() + timeout
+        while time.time() < end and not should_stop():
+            if self.state == "on":
+                return True
+            if self.state in ("failed", "off"):
+                return False
+            time.sleep(0.1)
+        return self.state == "on"
+
+    def _conn(self, timeout):
+        """One open connection to the service per thread, reused (a new one per picture would use up
+        Windows' local ports over a long session)."""
+        c = getattr(self.local, "conn", None)
+        if c is None or getattr(self.local, "port", None) != self.port:
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+            self.local.conn, self.local.port = c, self.port
+        c.timeout = timeout
+        if c.sock is not None:
+            c.sock.settimeout(timeout)
+        return c
+
+    def request(self, method, path, body=None, timeout=5, raw=False):
+        if self.state != "on" or not self.port:
+            raise ValueError("The cameras aren't on.")
+        data = json.dumps(body or {}).encode() if method == "POST" else None
+        headers = {"X-Service-Token": self.token, "Content-Type": "application/json"}
+        for attempt in (1, 2):
+            # POSTs (start, stop) are rare and mustn't be sent twice: each gets a fresh connection
+            c = self._conn(timeout) if method == "GET" else http.client.HTTPConnection("127.0.0.1", self.port,
+                                                                                         timeout=timeout)
+            try:
+                c.request(method, path, body=data, headers=headers)
+                r = c.getresponse()
+                out = r.read()
+                if method != "GET":
+                    c.close()
+                break
+            except (OSError, http.client.HTTPException) as e:
+                c.close()
+                self.local.conn = None
+                if attempt == 2 or method == "POST":
+                    raise ValueError(f"Lost contact with the cameras ({e}).")
+        if r.status != 200:
+            try:
+                msg = json.loads(out).get("error")
+            except ValueError:
+                msg = None
+            raise ValueError(msg or f"The cameras answered {r.status}.")
+        return out if raw else json.loads(out)
+
+    def status(self, fresh=False):
+        t, cached = self.cache
+        if not fresh and time.time() - t < 0.3:
+            return cached
+        s = None
+        if self.state == "on":
+            try:
+                s = self.request("GET", "/status", timeout=2)
+            except ValueError:
+                s = None
+        self.cache = (time.time(), s)
+        return s
+
+    def frame(self, label, width):
+        return self.request("GET", f"/frame/{label}?w={int(width)}", timeout=3, raw=True)
+
+    def stop(self, wait=True):
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            self.state = "off" if self.state != "failed" else self.state
+            return
+        self.state = "stopping"
+        try:
+            urllib.request.urlopen(urllib.request.Request(
+                f"http://127.0.0.1:{self.port}/quit", data=b"{}", method="POST",
+                headers={"X-Service-Token": self.token}), timeout=5).read()
+        except (OSError, TypeError):
+            pass
+        if not wait:
+            return
+        try:
+            proc.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            proc.wait(timeout=5)
+        self.state = "off"
+
+    def view(self):
+        s = self.status() or {}
+        return dict(state=self.state, error=self.error, cameras=s.get("cameras", []), take=s.get("take"),
+                    free_minutes=s.get("free_minutes"), lines=list(self.lines)[-8:])
+
+
+def kill_tree(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
 class App:
     def __init__(self, settings, open_files=True):
         self.settings = settings
         self.lock = threading.RLock()
         self.state = None
         self.job = None
+        self.take = None                    # the take being recorded: dict(test, id, started)
         self.token = secrets.token_urlsafe(18)
         self.stop_file = Path(tempfile.gettempdir()) / f"mocap_stop_{os.getpid()}"
         self.open_files = open_files
         self.opened = []                    # what was opened (for tests)
+        self.cams = Cameras(self)
 
     # ---------------------------------------------------------------- sessions
-    def new_session(self, study_id, visit, tests, operator=""):
+    def new_session(self, study_id, visit, tests, operator="", patient=None, name=""):
         with self.lock:
             self._idle()
-            self.state = ses.new_session(self.settings, study_id, visit, tests, operator)
+            self.state = ses.new_session(self.settings, study_id, visit, tests, operator, patient, name)
             self._log(f"===== {ses.now()} session opened by {self.state.get('operator') or '?'}"
                       f" (code {self.state.get('code_version')})")
 
@@ -103,7 +286,8 @@ class App:
             path = self.settings.sessions_dir / f"{Path(key).name}.json"
             if not path.exists():
                 raise ValueError("That session isn't there any more.")
-            self.state = ses.load(path)
+            self.state = ses.migrate(ses.load(path))
+            ses.save(self.settings, self.state)
             self._log(f"===== {ses.now()} session reopened")
 
     def close_session(self):
@@ -111,36 +295,120 @@ class App:
             self._idle()
             self.state, self.job = None, None
 
+    def set_patient(self, fields, name=None):
+        with self.lock:
+            self._need_session()
+            ses.set_patient(self.settings, self.state, fields, name)
+            self._log(f"[details] {ses.now()} participant details changed")
+
+    def _need_session(self):
+        if self.state is None:
+            raise ValueError("Open a session first.")
+
     def _idle(self):
         if self.job is not None and self.job.running:
             raise ValueError("Wait for the current step to finish, or stop it first.")
+        if self.take is not None:
+            raise ValueError("Stop the take that's recording first.")
+
+    # ---------------------------------------------------------------- cameras
+    def cameras_on(self):
+        with self.lock:
+            if self.job is not None and self.job.running and self.job.cmds[self.job.index]["env"] != "service":
+                raise ValueError("Wait for the current step to finish first.")
+            self.cams.start()
+
+    def cameras_off(self):
+        with self.lock:
+            if self.take is not None:
+                raise ValueError("Stop the take that's recording first.")
+            if self.job is not None and self.job.running and any(c["env"] == "service" for c in self.job.cmds):
+                raise ValueError("Finish or stop the current step first.")
+        self.cams.stop()
+
+    def _cameras_gone(self):
+        """The camera service stopped. A take that was recording is kept if anything was saved."""
+        with self.lock:
+            take = self.take
+            self.take = None
+            if take and self.state:
+                folder = Path(ses.find_take(self.state, take["test"], take["id"])["folder"])
+                if (folder / "session.json").exists():
+                    result = json.loads((folder / "session.json").read_text())
+                    ses.finish_take(self.settings, self.state, take["test"], take["id"], dict(
+                        duration_s=result.get("duration_s"), status="check", stop_reason=result.get("stop_reason"),
+                        cameras=[dict(label=c["label"], frames=c.get("frames_written", 0), fps=0, dropped=0)
+                                 for c in result.get("cameras", [])]))
+                else:
+                    ses.fail_take(self.settings, self.state, take["test"], take["id"],
+                                  "the cameras stopped during this take; nothing usable was saved")
+                self._log(f"[take] {take['id']}: the cameras stopped while it was recording")
+
+    # ---------------------------------------------------------------- takes and scores
+    def take_start(self, test, task_id):
+        with self.lock:
+            self._need_session()
+            self._idle()
+            if self.cams.state != "on":
+                raise ValueError("Turn the cameras on first (top of the live view).")
+            take = ses.new_take(self.settings, self.state, test, task_id)
+            folder = take["folder"]
+            self.cams.request("POST", "/start", dict(folder=folder, label=Path(folder).name))
+            ses.begin_take(self.settings, self.state, take)
+            self.take = dict(test=test, id=take["id"], task=task_id, started=time.time())
+            self._log(f"[take] {ses.now()} start {test} {take['id']} -> {folder}")
+
+    def take_stop(self):
+        with self.lock:
+            take = self.take
+            if take is None:
+                raise ValueError("Nothing is recording.")
+            result = self.cams.request("POST", "/stop", timeout=30)
+            self.take = None
+            k = ses.finish_take(self.settings, self.state, take["test"], take["id"], result)
+            self._log(f"[take] {ses.now()} stop {k['id']}: {k['duration_s']} s, {k['check']} "
+                      + ", ".join(f"{c['label']} {c['frames']} frames {c['fps']} fps {c['dropped']} dropped"
+                                  for c in k["cameras"]))
+
+    def take_discard(self, test, take_id, discard):
+        with self.lock:
+            self._need_session()
+            ses.discard_take(self.settings, self.state, test, take_id, discard)
+            self._log(f"[take] {take_id} {'discarded' if discard else 'kept'}")
+
+    def score(self, test, take_id, item_id, value):
+        with self.lock:
+            self._need_session()
+            k = ses.set_score(self.settings, self.state, test, take_id, item_id, value)
+            self._log(f"[score] {k['id']} {item_id} = {value}")
 
     # ---------------------------------------------------------------- steps
     def run(self, step_id):
         with self.lock:
-            if self.state is None:
-                raise ValueError("Open a session first.")
+            self._need_session()
             self._idle()
             step = next((s for s in ses.steps(self.state) if s["id"] == step_id), None)
             if step is None:
                 raise ValueError(f"No step {step_id}.")
+            if step["test"]:
+                raise ValueError("Record a test task by task: pick a task, then press Start.")
             if step["blocked"]:
                 raise ValueError(step["blocked"])
             cmds = ses.commands(self.settings, self.state, step_id, self.stop_file)
             if not cmds:
                 raise ValueError("This step has nothing to run.")
-            if step["test"]:                # a new recording of a test starts its item marks afresh
-                old = self.state["marks"].get(step["test"])
-                if old:
-                    self.state.setdefault("previous_marks", []).append(dict(test=step["test"], marks=old,
-                                                                            replaced=ses.now()))
-                self.state["marks"][step["test"]] = []
-                ses.save(self.settings, self.state)
             self.job = Job(step_id, step["title"], cmds, step["test"])
-            threading.Thread(target=self._run, args=(self.job,), daemon=True).start()
+            needs_cameras = any(c["env"] == "service" for c in cmds)
+            if needs_cameras:
+                self.cams.start()
+            threading.Thread(target=self._run, args=(self.job, not needs_cameras), daemon=True).start()
 
-    def _run(self, job):
+    def _run(self, job, free_cameras):
         folder = None
+        if free_cameras and self.cams.running():
+            # The camera check needs the cameras to itself; calibration and processing need the computer's time
+            job.lines.append("Turning the live view off for this step.")
+            self.cams.stop()
         for i, cmd in enumerate(job.cmds):
             cmd = ses.adjust(cmd, job.results, folder)
             if cmd is None:
@@ -148,37 +416,14 @@ class App:
             if job.stop_requested and cmd["parse"] not in ("check_session",):
                 break
             job.index, job.label = i, cmd["label"]
-            if cmd["parse"] in RECORDING_PARSERS:
-                self.stop_file.unlink(missing_ok=True)
-            line, shell = ses.command_line(self.settings, cmd)
-            self._log(f"\n----- {ses.now()} {job.title}: {cmd['label']}\n$ "
-                      f"{line if isinstance(line, str) else subprocess.list2cmdline(line)}")
-            out, rc = [], None
-            try:
-                env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-                kw = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                          cwd=str(ses.REPO), env=env, shell=shell)
-                if os.name == "nt":
-                    kw["creationflags"] = subprocess.CREATE_NO_WINDOW
-                else:
-                    kw["start_new_session"] = True
-                job.proc = subprocess.Popen(line, **kw)
-                for raw in iter(job.proc.stdout.readline, b""):
-                    text = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    out.append(text)
-                    job.lines.append(text)
-                    self._log(text)
-                    self._watch(job, text)
-                rc = job.proc.wait()
-            except Exception as e:          # couldn't even start it
-                out.append(f"Couldn't run this step: {e}")
-                job.lines.append(out[-1])
-                self._log(out[-1])
-                rc = -1
+            if cmd["env"] == "service":
+                out, rc = self._service_cmd(job, cmd)
+            else:
+                out, rc = self._program(job, cmd)
             with self.lock:
                 res = ses.parse(cmd["parse"], "\n".join(out), rc, cmd, self.state)
                 if job.stop_requested and cmd["parse"] not in RECORDING_PARSERS + ("check_session",):
-                    res = ses.verdict("problem", f"Stopped. Run this step again to carry on.", [])
+                    res = ses.verdict("problem", "Stopped. Run this step again to carry on.", [])
                 job.results.append(res)
                 self._log(f"[exit {rc}] {res['status']}: {res['summary']}")
                 if res["updates"].get("folder"):
@@ -188,6 +433,95 @@ class App:
             job.running, job.finished = False, time.time()
             self.stop_file.unlink(missing_ok=True)
             self._log(f"===== {ses.now()} {job.title}: {job.status}")
+
+    def _program(self, job, cmd):
+        line, shell = ses.command_line(self.settings, cmd)
+        self._log(f"\n----- {ses.now()} {job.title}: {cmd['label']}\n$ "
+                  f"{line if isinstance(line, str) else subprocess.list2cmdline(line)}")
+        out, rc = [], None
+        try:
+            env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+            kw = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                      cwd=str(ses.REPO), env=env, shell=shell)
+            if os.name == "nt":
+                kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+            else:
+                kw["start_new_session"] = True
+            job.proc = subprocess.Popen(line, **kw)
+            for raw in iter(job.proc.stdout.readline, b""):
+                text = raw.decode("utf-8", "replace").rstrip("\r\n")
+                out.append(text)
+                job.lines.append(text)
+                self._log(text)
+                self._watch(job, text)
+            rc = job.proc.wait()
+        except Exception as e:              # couldn't even start it
+            out.append(f"Couldn't run this step: {e}")
+            job.lines.append(out[-1])
+            self._log(out[-1])
+            rc = -1
+        return out, rc
+
+    def _service_cmd(self, job, cmd):
+        """A step done through the camera service: the live view for aiming, or a timed calibration take."""
+        self._log(f"\n----- {ses.now()} {job.title}: {cmd['label']} (through the live view)")
+        out = []
+
+        def say(text):
+            out.append(text)
+            job.lines.append(text)
+            self._log(text)
+
+        if self.cams.state != "on":
+            say("Turning the cameras on…")
+            self.cams.start()
+            if not self.cams.wait_ready(should_stop=lambda: job.stop_requested):
+                say(self.cams.error or "The cameras didn't start.")
+                return out, 1
+        if cmd["kind"] == "live":
+            say("Live view on. Aim the cameras, then press Done.")
+            while not job.stop_requested and self.cams.state == "on":
+                time.sleep(0.2)
+            say("Aiming done." if job.stop_requested else "The cameras stopped.")
+            return out, 0 if job.stop_requested else 1
+        folder = self.settings.recordings_dir / f"{datetime.now():%Y-%m-%d_%H%M%S}_{cmd['folder_label']}"
+        try:
+            self.cams.request("POST", "/start", dict(folder=str(folder), seconds=cmd["seconds"]))
+        except ValueError as e:
+            say(f"Couldn't start recording: {e}")
+            return out, 1
+        say(f"Recording to {folder}")
+        self._watch(job, f"Recording to {folder}")
+        result = None
+        try:
+            while True:
+                time.sleep(0.2)
+                if job.stop_requested:
+                    try:
+                        result = self.cams.request("POST", "/stop", dict(reason="stopped early"), timeout=30)
+                    except ValueError:
+                        pass             # it had just finished by itself
+                    break
+                if self.cams.state != "on":
+                    break
+                s = self.cams.status(fresh=True)
+                if s is not None and (s.get("take") or {}).get("folder") != str(folder):
+                    break                    # it stopped by itself after the set time
+            if result is None and self.cams.state == "on":
+                result = (self.cams.status(fresh=True) or {}).get("last")
+        except ValueError as e:
+            say(str(e))
+        if not result or result.get("folder") != str(folder):
+            if (folder / "session.json").exists():
+                say(f"Saved {folder}")
+                return out, 0
+            say("The recording didn't finish: the cameras stopped.")
+            return out, 1
+        say(f"\nSaved {folder}")
+        for c in result["cameras"]:
+            rate = c["frames"] / result["duration_s"] if result["duration_s"] else 0
+            say(f"  {c['label']}: {c['frames']} frames in {result['duration_s']:.1f} s ({rate:.1f} fps)")
+        return out, 0
 
     def _watch(self, job, text):
         """Pick the live facts out of a line of output."""
@@ -213,51 +547,14 @@ class App:
             if job is None or not job.running:
                 return
             job.stop_requested = True
-            if job.cmds[job.index]["parse"] in RECORDING_PARSERS:
-                self.stop_file.write_text("stop")           # the recording ends cleanly and is saved
-                idx = job.index
-                threading.Timer(20, lambda: job.running and job.index == idx and self._kill(job)).start()
-            else:
-                self._kill(job)
+            if job.cmds[job.index]["env"] == "service":
+                return                                      # its loop sees the request and ends the take cleanly
+            self._kill(job)
 
     def _kill(self, job):
-        proc = job.proc
-        if proc is None or proc.poll() is not None:
-            return
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
-        else:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+        kill_tree(job.proc)
 
-    # ---------------------------------------------------------------- item marks, arm, floor
-    def _recording_test(self, test):
-        job = self.job
-        if (job is None or not job.running or job.test != test or job.recording_started is None
-                or job.cmds[job.index]["parse"] != "record"):
-            raise ValueError("Marks can only be added while that test is recording.")
-        return job
-
-    def mark(self, test, item_id):
-        with self.lock:
-            job = self._recording_test(test)
-            t = time.time()
-            mark = ses.add_mark(self.state, test, item_id, t - job.recording_started, t)
-            ses.save(self.settings, self.state)
-            ses.write_marks(self.state, test, job.recording_folder)
-            self._log(f"[mark] {mark['seconds']:.1f} s {mark['arm']} {mark['item']} {mark['name']}")
-
-    def undo_mark(self, test):
-        with self.lock:
-            job = self._recording_test(test)
-            if self.state["marks"].get(test):
-                m = self.state["marks"][test].pop()
-                ses.save(self.settings, self.state)
-                ses.write_marks(self.state, test, job.recording_folder)
-                self._log(f"[mark removed] {m['item']}")
-
+    # ---------------------------------------------------------------- tests, arm, floor
     def set_test(self, test, include):
         with self.lock:
             self._idle()
@@ -266,8 +563,10 @@ class App:
 
     def set_arm(self, test, arm):
         with self.lock:
-            if arm not in ("left", "right", "both", ""):
-                raise ValueError("Arm must be left, right or both.")
+            if self.take is not None:
+                raise ValueError("Stop the take that's recording first.")
+            if arm not in ("left", "right"):
+                raise ValueError("Arm must be left or right.")
             self.state["arm"][test] = arm
             ses.save(self.settings, self.state)
 
@@ -280,15 +579,21 @@ class App:
             ses.save(self.settings, self.state)
 
     # ---------------------------------------------------------------- opening files
-    def open(self, what, test=None):
+    def open(self, what, test=None, take_id=None):
         with self.lock:
             st = self.state
-            rec = st["recordings"].get(test) if (st and test) else None
-            paths = {"viewer": rec and Path(rec) / "processed" / "viewer.html",
-                     "summary": rec and Path(rec) / "processed" / "summary.txt",
-                     "tracking": rec and Path(rec) / "processed" / "tracking_check.txt",
-                     "marks": rec and Path(rec) / "item_marks.csv",
-                     "folder": rec and Path(rec),
+            a = st["assessments"].get(test) if (st and test) else None
+            take = ses.find_take(st, test, take_id) if (st and test and take_id) else None
+            tf = Path(take["folder"]) if take and take["folder"] else None
+            paths = {"viewer": tf and tf / "processed" / "viewer.html",
+                     "summary": tf and tf / "processed" / "summary.txt",
+                     "take": tf,
+                     "tracking": (lambda k: k and Path(k["folder"]) / "processed" / "tracking_check.txt")(
+                         ses.longest_take(st, test) if (st and test) else None),
+                     "folder": a and Path(a["folder"]),
+                     "export": a and Path(a["folder"]) / "export",
+                     "index": a and Path(a["folder"]) / "export" / "takes_index.csv",
+                     "scores": a and Path(a["folder"]) / "scores.csv",
                      "recordings": self.settings.recordings_dir,
                      "log": st and ses.log_path(self.settings, st)}
             path = paths.get(what)
@@ -305,12 +610,30 @@ class App:
     def snapshot(self):
         with self.lock:
             st = self.state
+            take = None
+            if self.take:
+                take = dict(self.take, elapsed=round(time.time() - self.take["started"], 1))
             return dict(app=dict(simulate=self.settings.simulate, work_dir=str(self.settings.work_dir),
                                  flat_at=self.settings.flat_at,
                                  calibration_seconds=self.settings.calibration_seconds),
                         session=st, steps=ses.steps(st) if st else [],
+                        name=ses.name_for(self.settings, st["study_id"]) if st else "",
+                        scores=ses.scores_view(st) if st else {},
                         recent=[] if st else ses.recent_sessions(self.settings),
-                        job=self.job.view() if self.job else None)
+                        job=self.job.view() if self.job else None,
+                        take=take, cameras=self.cams.view())
+
+    def shutdown(self):
+        if self.take is not None:
+            try:
+                self.take_stop()
+            except ValueError:
+                pass
+        if self.job is not None and self.job.running:
+            self.stop()
+            time.sleep(1)
+            self._kill(self.job)
+        self.cams.stop()
 
     def _log(self, text):
         if self.state is None:
@@ -325,6 +648,8 @@ def make_handler(app, port):
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"        # the browser keeps its connections open (many live pictures a second)
+
         def log_message(self, *a):          # keep the console quiet
             pass
 
@@ -343,7 +668,8 @@ def make_handler(app, port):
         def do_GET(self):
             if not self._host_ok():
                 return self._send(403, {"error": "forbidden"})
-            path = urlparse(self.path).path
+            url = urlparse(self.path)
+            path = url.path
             if path == "/api/ping":
                 return self._send(200, {"app": "mocap"})
             if path == "/":
@@ -353,6 +679,18 @@ def make_handler(app, port):
                 return self._send(200, app.snapshot())
             if path == "/api/protocols":
                 return self._send(200, protocols.for_page())
+            if path.startswith("/api/preview/"):         # a live picture: needs the page's token
+                q = parse_qs(url.query)
+                if not secrets.compare_digest(q.get("token", [""])[0], app.token):
+                    return self._send(403, {"error": "forbidden"})
+                label = path[len("/api/preview/"):].removesuffix(".jpg")
+                if not LABEL.match(label):
+                    return self._send(404, {"error": "no such camera"})
+                try:
+                    w = min(max(int(q.get("w", ["640"])[0]), 160), 1920)
+                    return self._send(200, app.cams.frame(label, w), "image/jpeg")
+                except ValueError as e:
+                    return self._send(503, {"error": str(e)})
             name = path.removeprefix("/static/")
             if name in STATIC_FILES:
                 return self._send(200, (STATIC / name).read_bytes(), STATIC_FILES[name])
@@ -360,26 +698,40 @@ def make_handler(app, port):
 
         def do_POST(self):
             if not self._host_ok() or self.headers.get("X-Mocap-Token") != app.token:
+                self.close_connection = True
                 return self._send(403, {"error": "forbidden"})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 action = urlparse(self.path).path.removeprefix("/api/")
+                answer = {"ok": True}
                 if action == "session_new":
                     app.new_session(body.get("study_id", ""), int(body.get("visit") or 1), body.get("tests", []),
-                                    body.get("operator", ""))
+                                    body.get("operator", ""), body.get("patient"), body.get("name", ""))
+                elif action == "suggest":
+                    answer = ses.suggest(app.settings, body.get("name", ""), body.get("study_id", ""))
                 elif action == "session_resume":
                     app.resume(body["key"])
                 elif action == "session_close":
                     app.close_session()
+                elif action == "patient":
+                    app.set_patient(body.get("patient"), body.get("name"))
                 elif action == "run":
                     app.run(body["step"])
                 elif action == "stop":
                     app.stop()
-                elif action == "mark":
-                    app.mark(body["test"], body["item"])
-                elif action == "undo_mark":
-                    app.undo_mark(body["test"])
+                elif action == "cameras_on":
+                    app.cameras_on()
+                elif action == "cameras_off":
+                    app.cameras_off()
+                elif action == "take_start":
+                    app.take_start(body["test"], body["task"])
+                elif action == "take_stop":
+                    app.take_stop()
+                elif action == "take_discard":
+                    app.take_discard(body["test"], body["take"], bool(body.get("discard", True)))
+                elif action == "score":
+                    app.score(body["test"], body.get("take") or "", body["item"], body.get("value"))
                 elif action == "test":
                     app.set_test(body["test"], body.get("include", True))
                 elif action == "arm":
@@ -387,10 +739,10 @@ def make_handler(app, port):
                 elif action == "floor":
                     app.set_floor(body["seconds"])
                 elif action == "open":
-                    app.open(body["what"], body.get("test"))
+                    app.open(body["what"], body.get("test"), body.get("take"))
                 else:
                     return self._send(404, {"error": f"no action {action}"})
-                self._send(200, {"ok": True})
+                self._send(200, answer)
             except (ValueError, KeyError) as e:
                 self._send(400, {"error": str(e).strip("'")})
 
@@ -447,10 +799,7 @@ def main(argv=None):
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        if app.job is not None and app.job.running:
-            app.stop()
-            time.sleep(2)
-            app._kill(app.job)
+        app.shutdown()
         print("Closed.")
 
 

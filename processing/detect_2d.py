@@ -12,7 +12,8 @@ frame k is the same moment in every camera.
 Models (--model):
   holistic  MediaPipe Holistic, as FreeMoCap uses it (model complexity 2, its own
             light smoothing on, 0.5 detection and tracking confidence). Needs
-            mediapipe 0.10.14 (envs\\process.yml); newer MediaPipe versions removed it.
+            mediapipe 0.10.21 (envs\\process.yml), the last release with it; 0.10.30 and later
+            removed it. Laptops that already have 0.10.14 (FreeMoCap's) work too.
   tasks     MediaPipe's newer Pose Landmarker (heavy) and Hand Landmarker. Works with
             current MediaPipe; the model files are downloaded into models\\ the first
             time. Experimental: not yet checked on our recordings.
@@ -63,7 +64,7 @@ MISSING_PACKAGE_HELP = (
 # ------------------------------------------------------------------ detectors
 
 class HolisticDetector:
-    """MediaPipe Holistic (mediapipe 0.10.14 and earlier)."""
+    """MediaPipe Holistic (mediapipe 0.10.21 and earlier)."""
     name = "mediapipe-holistic"
 
     def __init__(self, complexity=2, smoothing=True, min_confidence=0.5):
@@ -74,7 +75,7 @@ class HolisticDetector:
             raise SystemExit(f"MediaPipe couldn't load: {e}.\n" + MISSING_PACKAGE_HELP)
         except AttributeError:
             raise SystemExit("This MediaPipe version has no Holistic model. Use the mocap-process environment "
-                             "(envs\\process.yml, mediapipe 0.10.14), or add --model tasks.")
+                             "(envs\\process.yml, mediapipe 0.10.21), or add --model tasks.")
         self.version = mp.__version__
         self.settings = dict(model_complexity=complexity, smooth_landmarks=smoothing,
                              min_detection_confidence=min_confidence, min_tracking_confidence=min_confidence)
