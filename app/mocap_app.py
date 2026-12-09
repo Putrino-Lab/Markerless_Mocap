@@ -88,6 +88,45 @@ class Job:
 
 
 
+SDK_STAMP = re.compile(r"^\[\d\d/\d\d \d\d:\d\d:\d\d\.\d+\]\[\w+\]\[\d+\]")
+
+
+class LineLimiter:
+    """Keeps the session log readable when the camera program repeats itself (on Dec 9 one
+    session's log grew to 743 MB): a line repeated back to back is logged once with a count
+    (the camera SDK's own time stamp and thread number don't count as a difference), and
+    after `limit` lines in one run the rest is only counted."""
+
+    def __init__(self, limit=5000):
+        self.limit, self.logged, self.dropped, self.repeat, self.last = limit, 0, 0, 0, None
+
+    def feed(self, text):
+        key = SDK_STAMP.sub("", text).strip()
+        if key == self.last:
+            self.repeat += 1
+            return []
+        out = self._repeats()
+        self.last = key
+        if self.logged >= self.limit:
+            self.dropped += 1
+            if self.dropped == 1:
+                out.append(f"(over {self.limit} lines: the rest of this run's output is counted, not logged)")
+            return out
+        self.logged += 1
+        return out + [text]
+
+    def _repeats(self):
+        out = [f"(the line above repeated {self.repeat} more times)"] if self.repeat else []
+        self.repeat = 0
+        return out
+
+    def flush(self):
+        out = self._repeats()
+        if self.dropped:
+            out.append(f"({self.dropped} more lines not logged)")
+        return out
+
+
 def failure_text(lines):
     """What to tell the user when the camera program ends badly: its own 'Camera problem:' message if it
     printed one (minus the long details line), otherwise its last few lines."""
@@ -148,13 +187,17 @@ class Cameras:
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
 
     def _read(self, proc):
+        quiet = LineLimiter()
         for raw in iter(proc.stdout.readline, b""):
             text = raw.decode("utf-8", "replace").rstrip("\r\n")
             self.lines.append(text)
-            self.app._log(f"[cameras] {text}")
+            for line in quiet.feed(text):
+                self.app._log(f"[cameras] {line}")
             m = READY.search(text)
             if m:
                 self.port, self.state = int(m.group(1)), "on"
+        for line in quiet.flush():
+            self.app._log(f"[cameras] {line}")
         rc = proc.wait()
         if self.proc is proc:
             stopping = self.state == "stopping"

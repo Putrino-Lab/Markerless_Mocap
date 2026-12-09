@@ -115,6 +115,7 @@ Then open `<recording folder>\processed\viewer.html`. MediaPipe takes 1.5-2.5 ho
 | Triangulation | Working; matches FreeMoCap to 0.0002 mm on the same 2D points |
 | Calibration for 2-4 mixed cameras | Working; on the Nov 24 recording it matches the calibration made then to 0.01° and under 1 mm. Tested on 3 synthetic cameras |
 | MediaPipe 2D step without FreeMoCap | Written and tested with a stand-in detector; first run on a real recording pending |
+| RTMPose as a second detector, MediaPipe vs RTMPose comparison | Written and tested with stand-in models; first run on the Dec 2 FMA-UE recording pending |
 | Cleaning and jitter filtering, joint angles, hand measures | Working on the Nov 17 recording (FreeMoCap's 2D points) |
 | Viewer and demo video | Working |
 | Hardware sync (Arduino trigger) | Sketch and software written and tested against a simulated Arduino; waiting for the hub and parts |

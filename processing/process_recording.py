@@ -17,6 +17,7 @@ Options:
                            folder in freemocap_data\\recording_sessions) instead of running
                            MediaPipe: minutes instead of hours.
     --model tasks          MediaPipe's newer models instead of Holistic (experimental).
+    --model rtmpose        RTMPose instead of MediaPipe (rtmpose_detector.py; compare with compare_detectors.py).
     --redo-2d              run MediaPipe again even if this folder already has 2D points.
     --whole-picture        ignore regions.json (boxes around the patient from pick_regions.py).
     --cutoff 6 --hand-cutoff 8   low-pass filter cutoffs in Hz (body, hands).
@@ -136,21 +137,27 @@ def get_2d(cl, out, args):
         kp = np.load(kp_path)
         info = json.loads((out / "keypoints_2d.json").read_text()) if (out / "keypoints_2d.json").exists() else {}
         same_regions = info.get("source") == "freemocap" or (info.get("regions") or {}) == regions
-        if kp.shape[:2] == (len(cl["cams"]), len(cl["keep"])) and same_regions:
+        same_model = info.get("source") in ("freemocap", args.model) or (info.get("source") is None
+                                                                          and args.model == "holistic")
+        if kp.shape[:2] == (len(cl["cams"]), len(cl["keep"])) and same_regions and same_model:
             print(f"  reusing the 2D points already in {out.name} ({info.get('source', '?')})")
             return kp, info
         if not same_regions:
             print("  the regions in regions.json have changed since MediaPipe last ran: running it again")
+        elif not same_model:
+            print(f"  the 2D points there are from {info.get('source')}, not {args.model}: running {args.model}")
     if args.from_freemocap:
         print(f"  reading FreeMoCap's 2D points from {args.from_freemocap}")
         kp = detect_2d.load_freemocap(args.from_freemocap, cl)
         detect_2d.save_imported(kp, out, cl, args.from_freemocap)
     else:
         n = len(cl["keep"])
-        print(f"  MediaPipe ({args.model}) on {n} frames x {len(cl['cams'])} cameras. Expect roughly "
+        name = "RTMPose" if args.model == "rtmpose" else f"MediaPipe ({args.model})"
+        print(f"  {name} on {n} frames x {len(cl['cams'])} cameras. Expect roughly "
               f"{n / 2.5 / 60:.0f}-{n / 1.5 / 60:.0f} minutes. Leave this window open; if it closes, run the "
               "same command again and it carries on.")
-        opts = {"complexity": 2, "smoothing": not args.no_mediapipe_smoothing} if args.model == "holistic" else {}
+        opts = detect_2d.model_options(args.model, smoothing=not args.no_mediapipe_smoothing,
+                                       rtm_mode=args.rtm_mode, rtm_backend=args.rtm_backend)
         if regions:
             print("  looking only inside the boxes in regions.json: "
                   + ", ".join(f"{k} {v[2] - v[0]}x{v[3] - v[1]} px" for k, v in regions.items()))
@@ -221,6 +228,8 @@ def _process(args, recording, out):
     kp, kp_info = get_2d(cl, out, args)
 
     print("\n[3/6] 3D points")
+    if args.min_confidence is None:
+        args.min_confidence = detect_2d.default_min_confidence(kp_info.get("source", args.model))
     pts2d, weights, c2d = flt.drop_bad_2d(kp, cl["sizes"], args.min_confidence)
     xyz_raw, err, dropped = tri.triangulate_robust(pts2d, cams, weights, max_error_px=args.max_error)
     used = np.isfinite(pts2d[..., 0]) & (weights > 0) & ~dropped
@@ -243,6 +252,7 @@ def _process(args, recording, out):
         settings["cutoff_body_hz"] = sugg["arms"] or args.cutoff
         settings["cutoff_hand_hz"] = sugg["hands"] or args.hand_cutoff
     xyz, info = flt.clean_and_smooth(xyz_raw, err, used, fps, **settings)
+    info["settings"]["min_confidence"] = args.min_confidence
     np.save(out / "points_3d.npy", xyz.astype(np.float32))
     write_points(out / "points_3d.csv", xyz, cl)
     print(f"  dropped {info['dropped_reprojection']} points over {args.max_error:g} px, {info['dropped_spikes']} spikes; "
@@ -375,7 +385,7 @@ def summarize(recording, out, cl, cams, cal_path, kp_info, c2d, info, sugg, A, A
     s = info["settings"]
     L += ["",
           "Cleaning (what was removed before filtering):",
-          f"  2D points MediaPipe was unsure of (visibility < {s.get('min_confidence', 0.5)}): "
+          f"  2D points the detector was unsure of (confidence < {s.get('min_confidence', 0.5)}): "
           f"{c2d['2d_low_confidence']} ({100 * c2d['2d_low_confidence'] / pres:.1f}%)",
           f"  2D points outside the picture: {c2d['2d_outside_picture']} ({100 * c2d['2d_outside_picture'] / pres:.1f}%)",
           f"  camera views left out where 3+ cameras disagreed: {int(dropped.sum())}",
@@ -488,12 +498,14 @@ def main(argv=None):
     ap.add_argument("--end", type=float)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--from-freemocap", type=Path)
-    ap.add_argument("--model", choices=["holistic", "tasks", "fake"], default="holistic")
+    ap.add_argument("--model", choices=["holistic", "tasks", "rtmpose", "fake"], default="holistic")
+    ap.add_argument("--rtm-mode", choices=["balanced", "performance", "lightweight"], default="balanced")
+    ap.add_argument("--rtm-backend", choices=["onnxruntime", "openvino"], default="onnxruntime")
     ap.add_argument("--no-mediapipe-smoothing", action="store_true")
     ap.add_argument("--workers", type=int)
     ap.add_argument("--redo-2d", action="store_true")
     ap.add_argument("--whole-picture", action="store_true")
-    ap.add_argument("--min-confidence", type=float, default=0.5)
+    ap.add_argument("--min-confidence", type=float, help="default 0.5 for MediaPipe, 0.3 for RTMPose")
     ap.add_argument("--max-error", type=float, default=15.0)
     ap.add_argument("--max-gap", type=int, default=10)
     ap.add_argument("--cutoff", type=float, default=6.0)

@@ -23,6 +23,10 @@ camera runs in its own process (--workers), so two cameras take about as long as
 Progress is saved every 300 frames: if the window is closed, run the same command
 again and it carries on where it stopped.
 
+--model rtmpose runs RTMPose (body with feet + a hand model per wrist) instead of
+MediaPipe, into the same 75-point layout: see rtmpose_detector.py. To compare the two on
+one recording, use compare_detectors.py.
+
 --from-freemocap "<FreeMoCap recording folder>" reads 2D points FreeMoCap already made
 for this recording instead of running MediaPipe again (minutes instead of hours).
 
@@ -222,6 +226,9 @@ def make_detector(model, **opts):
         return HolisticDetector(**opts)
     if model == "tasks":
         return TasksDetector(min_confidence=opts.get("min_confidence", 0.5))
+    if model == "rtmpose":
+        from rtmpose_detector import RTMPoseDetector
+        return RTMPoseDetector(**opts)
     if model == "fake":                      # tests only
         from fake_detector import FakeDetector
         return FakeDetector(**opts)
@@ -301,13 +308,32 @@ def run(cl, out_dir, model="holistic", workers=None, regions=None, **opts):
     swapped = fix_hand_sides(kp)
     info = {"source": model, "settings": opts, "regions": regions, "frames": kp.shape[1], "cameras": cl["labels"],
             "start_s": cl["seconds"][0], "end_s": cl["seconds"][-1], "hands_swapped": swapped,
-            "minutes": round((time.time() - t0) / 60, 1), "mediapipe_version": "" if model == "fake" else _mp_version()}
+            "minutes": round((time.time() - t0) / 60, 1), "mediapipe_version": _mp_version() if model in MEDIAPIPE else "",
+            "model_version": _model_version(model)}
     np.save(out_dir / "keypoints_2d.npy", kp)
     (out_dir / "keypoints_2d.json").write_text(json.dumps(info, indent=2))
     for c in cl["cams"]:
         for p in _partial_paths(out_dir, c["label"]):
             p.unlink(missing_ok=True)
     return kp
+
+
+MEDIAPIPE = ("holistic", "tasks")
+MIN_CONFIDENCE = {"rtmpose": 0.3}     # RTMPose's scores run lower than MediaPipe's visibility (Pose2Sim uses 0.3)
+
+
+def default_min_confidence(model):
+    return MIN_CONFIDENCE.get(model, 0.5)
+
+
+def _model_version(model):
+    if model in MEDIAPIPE:
+        v = _mp_version()
+        return f"mediapipe {v}" if v else ""
+    if model == "rtmpose":
+        from rtmpose_detector import version
+        return version()
+    return ""
 
 
 def _mp_version():
@@ -371,13 +397,25 @@ def save_imported(kp, out_dir, cl, source):
         "start_s": cl["seconds"][0], "end_s": cl["seconds"][-1]}, indent=2))
 
 
+def model_options(model, complexity=2, smoothing=True, rtm_mode="balanced", rtm_backend="onnxruntime"):
+    """The settings each detector takes (they're part of the key that lets an interrupted run carry on)."""
+    if model == "holistic":
+        return {"complexity": complexity, "smoothing": smoothing}
+    if model == "rtmpose":
+        return {"mode": rtm_mode, "backend": rtm_backend}
+    return {}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recording", help="recording folder, or its label (e.g. arat), or 'latest'")
     ap.add_argument("--start", type=float, default=0.0, help="seconds from the start")
     ap.add_argument("--end", type=float, help="seconds from the start")
     ap.add_argument("--out", type=Path, help="default: <recording>\\processed")
-    ap.add_argument("--model", choices=["holistic", "tasks"], default="holistic")
+    ap.add_argument("--model", choices=["holistic", "tasks", "rtmpose"], default="holistic")
+    ap.add_argument("--rtm-mode", choices=["balanced", "performance", "lightweight"], default="balanced",
+                    help="rtmpose only: model size (performance = RTMPose-x, slower)")
+    ap.add_argument("--rtm-backend", choices=["onnxruntime", "openvino"], default="onnxruntime", help="rtmpose only")
     ap.add_argument("--complexity", type=int, default=2, choices=[0, 1, 2], help="holistic only")
     ap.add_argument("--no-mediapipe-smoothing", action="store_true", help="holistic only: turn its own smoothing off")
     ap.add_argument("--workers", type=int, help="processes to run at once (default: one per camera)")
@@ -391,7 +429,8 @@ def main(argv=None):
         kp = load_freemocap(a.from_freemocap, cl)
         save_imported(kp, out, cl, a.from_freemocap)
     else:
-        opts = {"complexity": a.complexity, "smoothing": not a.no_mediapipe_smoothing} if a.model == "holistic" else {}
+        opts = model_options(a.model, complexity=a.complexity, smoothing=not a.no_mediapipe_smoothing,
+                             rtm_mode=a.rtm_mode, rtm_backend=a.rtm_backend)
         regions = {} if a.whole_picture else load_regions(a.recording)
         kp = run(cl, out, a.model, a.workers, regions, **opts)
     print(f"Saved {out / 'keypoints_2d.npy'}: {kp.shape[1]} frames from {kp.shape[0]} cameras")

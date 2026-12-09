@@ -26,6 +26,8 @@ recording ──► session_io.py (line cameras up) ──► detect_2d.py (Medi
 | `angles.py` | Elbow flexion, shoulder elevation, wrist flexion, grip aperture, hand closure, wrist speed, trunk forward movement and lean; clap detection |
 | `make_viewer.py` + `viewer_template.html` | The interactive viewer: camera videos with 2D points and the 3D skeleton projected back, a 3D view you can turn and zoom, angles before and after filtering, a quality timeline |
 | `make_demo_video.py` | The same as a 1080p MP4 for slides |
+| `rtmpose_detector.py` | RTMPose as a second 2D detector (`--model rtmpose`): body with feet plus a hand model on a box around each wrist, in the same 75-point layout |
+| `compare_detectors.py` | MediaPipe vs RTMPose on one recording: 2D and 3D coverage, reprojection error, jitter, segment-length spread, and how far apart the joint angles are |
 | `check_tracking.py` | When the 3D looks wrong: tells a camera following someone else apart from a calibration that doesn't fit, from the 2D points alone |
 | `pick_regions.py` | Draw a box around the patient in each camera so MediaPipe ignores the therapist (`regions.json`) |
 | `session_io.py` | Reads a recording, lines the cameras up in time, reads frames by number, writes videos |

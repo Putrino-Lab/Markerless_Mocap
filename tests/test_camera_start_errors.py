@@ -74,3 +74,21 @@ def test_app_shows_the_camera_problem_not_the_traceback():
     assert text.startswith("cam1 (Orbbec Femto Mega, SN X) opened")
     assert "Windows' camera system" in text and "Details" not in text and "WinHelpers" not in text
     assert mocap_app.failure_text(["a", "", "b", "c", "d", "e"]) == "b c d e"
+
+
+def test_camera_output_repeats_are_collapsed_in_the_log():
+    import mocap_app
+    q = mocap_app.LineLimiter(limit=5)
+    logged = []
+    err = '[12/09 10:55:0{}.1][error][123] streamReader_->ReadSample(...) returned: HResult 0xc00d36ff'
+    for i in range(1000):
+        logged += q.feed(err.format(i % 10))
+    logged += q.feed("Camera service ready on 127.0.0.1:5000")
+    for i in range(20):
+        logged += q.feed(f"line {i}")
+    logged += q.flush()
+    assert logged[0].endswith("0xc00d36ff") and logged[1] == "(the line above repeated 999 more times)"
+    assert logged[2].startswith("Camera service ready")
+    assert "(over 5 lines: the rest of this run's output is counted, not logged)" in logged
+    assert logged[-1] == "(17 more lines not logged)"
+    assert len(logged) < 12
