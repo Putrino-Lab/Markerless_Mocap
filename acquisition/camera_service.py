@@ -324,8 +324,7 @@ def run(args):
         print(f"Trigger: {trigger.version} on {trigger.port}")
     server, svc = None, None
     try:
-        for cam in cameras:
-            cam.start()
+        rs.start_all(cameras)
         for k in keep:
             if hasattr(k, "enable_timestamp_sync"):
                 k.enable_timestamp_sync()

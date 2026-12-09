@@ -87,6 +87,18 @@ class Job:
                     kind=self.cmds[self.index]["parse"] if self.cmds else None)
 
 
+
+def failure_text(lines):
+    """What to tell the user when the camera program ends badly: its own 'Camera problem:' message if it
+    printed one (minus the long details line), otherwise its last few lines."""
+    lines = [ln for ln in lines if ln.strip()]
+    marked = [i for i, ln in enumerate(lines) if ln.startswith("Camera problem: ")]
+    if marked:
+        msg = [ln for ln in lines[marked[-1]:] if not ln.startswith("Details: ")]
+        msg[0] = msg[0][len("Camera problem: "):]
+        return " ".join(msg)
+    return " ".join(lines[-4:])
+
 class Cameras:
     """The camera service: one program that keeps every camera running, records takes on request
     and hands out small live pictures. Started by 'Turn on the cameras' (or any step that needs
@@ -148,8 +160,7 @@ class Cameras:
             stopping = self.state == "stopping"
             self.state, self.port = ("off" if stopping or rc == 0 else "failed"), None
             if self.state == "failed":
-                tail = [ln for ln in self.lines if ln.strip()][-4:]
-                self.error = " ".join(tail) or f"The cameras stopped (exit {rc})."
+                self.error = failure_text(self.lines) or f"The cameras stopped (exit {rc})."
             self.app._log(f"[cameras] stopped (exit {rc})")
             self.app._cameras_gone()
 

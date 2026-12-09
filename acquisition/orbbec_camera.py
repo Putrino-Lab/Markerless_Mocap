@@ -3,7 +3,7 @@ import json
 
 import numpy as np
 
-from camera_base import CameraBase
+from camera_base import CameraBase, CameraStartError
 from cameras import ORBBEC_SYNC, label_for, load_cameras
 
 
@@ -115,7 +115,10 @@ class OrbbecCamera(CameraBase):
                        safe_call(frame, "get_system_timestamp_us"), safe_call(frame, "get_global_timestamp_us"))
 
     def start(self):
-        self.pipeline.start(self.config, self._on_frames)
+        try:
+            self.pipeline.start(self.config, self._on_frames)
+        except Exception as e:
+            raise CameraStartError(self, e) from e
 
     def stop(self):
         try:
