@@ -34,7 +34,7 @@ recording ──► session_io.py (line cameras up) ──► detect_2d.py (Medi
 | `encoder_compare.py` | Our elbow or wrist angle against the encoder brace, frame by frame (hardware-triggered recordings) |
 | `gait_events.py` | Heel strikes, toe offs, stride, step and stance times, step length and symmetry from a walking recording |
 | `emg_align.py` | EMG from a LabRecorder .xdf onto the video's frames (RMS envelope per frame) |
-| `export_hand_labels.py` | Hand-keypoint training labels from frames where 3+ cameras agree (multiview bootstrapping), COCO format |
+| `export_hand_labels.py` | Hand-keypoint training labels from frames where 3+ cameras agree (multiview bootstrapping), COCO format. A hand model fine-tuned on them is used with `process_recording.py ... --model rtmpose --rtm-hand-model <file.onnx>` |
 | `check_tracking.py` | When the 3D looks wrong: tells a camera following someone else apart from a calibration that doesn't fit, from the 2D points alone |
 | `pick_regions.py` | Draw a box around the patient in each camera so MediaPipe ignores the therapist (`regions.json`) |
 | `session_io.py` | Reads a recording, lines the cameras up in time, reads frames by number, writes videos |
