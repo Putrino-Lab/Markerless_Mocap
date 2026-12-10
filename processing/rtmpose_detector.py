@@ -19,8 +19,12 @@ Needs rtmlib and ONNX Runtime in mocap-process (once):
     python -m pip install --no-deps rtmlib==0.0.16
 --no-deps keeps pip from adding a second OpenCV and a NumPy that MediaPipe can't use.
 The models download once to %USERPROFILE%\\.cache\\rtmlib (Pose2Sim's are reused).
+--rtm-hand-model swaps in a hand model fine-tuned on our own recordings (an .onnx file
+exported from MMPose, 256x256 input like the original).
 rtmlib and the RTMPose models are Apache-2.0.
 """
+from pathlib import Path
+
 import numpy as np
 
 from keypoints import LH0, N_POINTS, RH0
@@ -89,7 +93,7 @@ def to_layout(body, body_scores, hands):
 class RTMPoseDetector:
     """detect(bgr, t_ms) -> (75, 3) like the MediaPipe detectors in detect_2d.py."""
 
-    def __init__(self, mode="balanced", backend="onnxruntime", device="cpu", det_every=5):
+    def __init__(self, mode="balanced", backend="onnxruntime", device="cpu", det_every=5, hand_model=None):
         try:
             from rtmlib import RTMPose, YOLOX, BodyWithFeet, Hand
         except ImportError as e:
@@ -101,6 +105,10 @@ class RTMPoseDetector:
         hand = Hand.MODE["lightweight"]
         self.det = YOLOX(body["det"], model_input_size=body["det_input_size"], backend=backend, device=device)
         self.body = RTMPose(body["pose"], model_input_size=body["pose_input_size"], backend=backend, device=device)
+        if hand_model:                   # our own fine-tuned hand model (.onnx), see export_hand_labels.py
+            if not Path(hand_model).is_file():
+                raise SystemExit(f"Hand model not found: {hand_model}")
+            hand = {"pose": str(hand_model), "pose_input_size": hand["pose_input_size"]}
         self.hand = RTMPose(hand["pose"], model_input_size=hand["pose_input_size"], backend=backend, device=device)
         self.det_every = max(1, int(det_every))
         self.n = 0

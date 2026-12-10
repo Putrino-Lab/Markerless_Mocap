@@ -417,12 +417,16 @@ def save_imported(kp, out_dir, cl, source):
         "start_s": cl["seconds"][0], "end_s": cl["seconds"][-1]}, indent=2))
 
 
-def model_options(model, complexity=2, smoothing=True, rtm_mode="balanced", rtm_backend="onnxruntime"):
+def model_options(model, complexity=2, smoothing=True, rtm_mode="balanced", rtm_backend="onnxruntime",
+                  rtm_hand_model=None):
     """The settings each detector takes (they're part of the key that lets an interrupted run carry on)."""
     if model == "holistic":
         return {"complexity": complexity, "smoothing": smoothing}
     if model == "rtmpose":
-        return {"mode": rtm_mode, "backend": rtm_backend}
+        opts = {"mode": rtm_mode, "backend": rtm_backend}
+        if rtm_hand_model:
+            opts["hand_model"] = str(rtm_hand_model)
+        return opts
     return {}
 
 
@@ -436,6 +440,7 @@ def main(argv=None):
     ap.add_argument("--rtm-mode", choices=["balanced", "performance", "lightweight"], default="balanced",
                     help="rtmpose only: model size (performance = RTMPose-x, slower)")
     ap.add_argument("--rtm-backend", choices=["onnxruntime", "openvino"], default="onnxruntime", help="rtmpose only")
+    ap.add_argument("--rtm-hand-model", type=Path, help="rtmpose only: our own fine-tuned hand model (.onnx)")
     ap.add_argument("--complexity", type=int, default=2, choices=[0, 1, 2], help="holistic only")
     ap.add_argument("--no-mediapipe-smoothing", action="store_true", help="holistic only: turn its own smoothing off")
     ap.add_argument("--workers", type=int, help="processes to run at once (default: one per camera)")
@@ -450,7 +455,7 @@ def main(argv=None):
         save_imported(kp, out, cl, a.from_freemocap)
     else:
         opts = model_options(a.model, complexity=a.complexity, smoothing=not a.no_mediapipe_smoothing,
-                             rtm_mode=a.rtm_mode, rtm_backend=a.rtm_backend)
+                             rtm_mode=a.rtm_mode, rtm_backend=a.rtm_backend, rtm_hand_model=a.rtm_hand_model)
         regions = {} if a.whole_picture else load_regions(a.recording)
         kp = run(cl, out, a.model, a.workers, regions, **opts)
     print(f"Saved {out / 'keypoints_2d.npy'}: {kp.shape[1]} frames from {kp.shape[0]} cameras")

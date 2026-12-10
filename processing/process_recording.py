@@ -181,7 +181,8 @@ def get_2d(cl, out, args):
               "run the same command again and it carries on.")
         detect_2d.check_mediapipe_version(args.model)
         opts = detect_2d.model_options(args.model, smoothing=not args.no_mediapipe_smoothing,
-                                       rtm_mode=args.rtm_mode, rtm_backend=args.rtm_backend)
+                                       rtm_mode=args.rtm_mode, rtm_backend=args.rtm_backend,
+                                       rtm_hand_model=getattr(args, "rtm_hand_model", None))
         if regions:
             print("  looking only inside the boxes in regions.json: "
                   + ", ".join(f"{k} {v[2] - v[0]}x{v[3] - v[1]} px" for k, v in regions.items()))
@@ -528,6 +529,7 @@ def main(argv=None):
     ap.add_argument("--model", choices=["holistic", "tasks", "rtmpose", "fake"], default="holistic")
     ap.add_argument("--rtm-mode", choices=["balanced", "performance", "lightweight"], default="balanced")
     ap.add_argument("--rtm-backend", choices=["onnxruntime", "openvino"], default="onnxruntime")
+    ap.add_argument("--rtm-hand-model", type=Path, help="rtmpose only: our own fine-tuned hand model (.onnx)")
     ap.add_argument("--no-mediapipe-smoothing", action="store_true")
     ap.add_argument("--workers", type=int)
     ap.add_argument("--redo-2d", action="store_true")

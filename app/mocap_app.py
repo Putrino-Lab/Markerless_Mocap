@@ -53,6 +53,23 @@ READY = re.compile(r"Camera service ready on 127\.0\.0\.1:(\d+)")
 LABEL = re.compile(r"^cam\d+$")
 
 
+
+def trigger_box_in_use(repo):
+    """True when configure_sync.py set the cameras to follow the Arduino trigger box (every Orbbec
+    SECONDARY, or the Kinect SUBORDINATE): the camera service must then start the trigger."""
+    import json as _json
+    cfg = Path(repo) / "config"
+    try:
+        orb = _json.loads((cfg / "orbbec_sync.json").read_text()).get("devices", [])
+    except (OSError, ValueError):
+        orb = []
+    try:
+        kin = _json.loads((cfg / "kinect_sync.json").read_text()).get("mode", "STANDALONE")
+    except (OSError, ValueError):
+        kin = "STANDALONE"
+    modes = {d.get("config", {}).get("mode", "STANDALONE").upper() for d in orb}
+    return kin.upper() == "SUBORDINATE" or (bool(modes) and modes == {"SECONDARY"})
+
 class Job:
     """One step running: its commands one after another, with their output."""
 
@@ -164,6 +181,8 @@ class Cameras:
         args = ["--out", str(st.recordings_dir), "--exit-with-app"]
         if st.simulate:
             args += ["--simulate", str(st.simulate)]
+        elif trigger_box_in_use(ses.REPO):
+            args += ["--trigger", "auto"]
         cmd = dict(env="capture", script="acquisition/camera_service.py", args=args)
         line, shell = ses.command_line(st, cmd)
         self.token = secrets.token_urlsafe(18)

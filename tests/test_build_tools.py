@@ -336,3 +336,26 @@ def test_mediapipe_version_warning(monkeypatch):
     assert detect_2d.check_mediapipe_version("rtmpose") == ""
     monkeypatch.setattr(detect_2d, "_mp_version", lambda: "0.10.21")
     assert detect_2d.check_mediapipe_version("holistic") == ""
+
+
+# ------------------------------------------------------------------ the app starts the trigger box
+
+def test_app_uses_trigger_box_only_when_cameras_follow_it(tmp_path):
+    sys.path.insert(0, str(ROOT / "app"))
+    import mocap_app
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    assert not mocap_app.trigger_box_in_use(tmp_path)
+    (cfg / "orbbec_sync.json").write_text(json.dumps({"devices": [{"config": {"mode": "PRIMARY"}},
+                                                                   {"config": {"mode": "SECONDARY"}}]}))
+    assert not mocap_app.trigger_box_in_use(tmp_path)          # hub only: the primary camera leads
+    (cfg / "kinect_sync.json").write_text(json.dumps({"mode": "SUBORDINATE"}))
+    assert mocap_app.trigger_box_in_use(tmp_path)
+
+
+def test_rtmpose_hand_model_option_only_when_given():
+    import detect_2d
+    assert detect_2d.model_options("rtmpose") == {"mode": "balanced", "backend": "onnxruntime"}
+    opts = detect_2d.model_options("rtmpose", rtm_hand_model="models/arc_hand.onnx")
+    assert opts["hand_model"].endswith("arc_hand.onnx")
+    assert "hand_model" not in detect_2d.model_options("holistic", rtm_hand_model="x.onnx")
