@@ -336,6 +336,26 @@ def _model_version(model):
     return ""
 
 
+# The MediaPipe version every laptop should process with (envs/process.yml pins it).
+# Points from different versions can differ, so a study's recordings should all use one.
+EXPECTED_MEDIAPIPE = "0.10.21"
+
+
+def check_mediapipe_version(model, expected=EXPECTED_MEDIAPIPE):
+    """Warn (loudly, but don't stop) when this laptop's MediaPipe isn't the pinned version.
+    Returns the warning text, or '' when all is well."""
+    if model not in MEDIAPIPE:
+        return ""
+    v = _mp_version()
+    if not v or v == expected:
+        return ""
+    msg = (f"  WARNING: this laptop has MediaPipe {v}, but the study uses {expected}. Points can differ "
+           f"between versions. Fix it in the Miniforge Prompt: conda activate mocap-process, then "
+           f"pip install mediapipe=={expected}")
+    print(msg)
+    return msg
+
+
 def _mp_version():
     try:
         import mediapipe

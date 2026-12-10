@@ -3,6 +3,7 @@ import json
 
 import numpy as np
 
+import color_settings
 from camera_base import CameraBase, CameraStartError
 from cameras import ORBBEC_SYNC, label_for, load_cameras
 
@@ -88,6 +89,7 @@ class OrbbecCamera(CameraBase):
         sync.trigger_out_delay_us = entry["trigger_out_delay_us"]
         sync.frames_per_trigger = entry["frames_per_trigger"]
         self.device.set_multi_device_sync_config(sync)
+        self.color_settings = color_settings.apply_orbbec(self.device, ob, color_settings.load()["orbbec"])
 
         self.pipeline = ob.Pipeline(self.device)
         profiles = self.pipeline.get_stream_profile_list(ob.OBSensorType.COLOR_SENSOR)
@@ -119,6 +121,11 @@ class OrbbecCamera(CameraBase):
             self.pipeline.start(self.config, self._on_frames)
         except Exception as e:
             raise CameraStartError(self, e) from e
+
+    def summary(self):
+        out = super().summary()
+        out["color_settings"] = self.color_settings
+        return out
 
     def stop(self):
         try:

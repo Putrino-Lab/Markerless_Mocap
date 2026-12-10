@@ -23,6 +23,16 @@ much the choice of detector changes the numbers we would report.
 
 Writes compare_<first>_vs_<second>[_<start>-<end>s]\\ in the recording folder: summary.txt,
 metrics.csv, angles.csv and angles.png. Everything stays on the laptop.
+
+Any two processed folders of the same recording (MediaPipe with and without its own
+smoothing, for example):
+
+    python processing\\compare_detectors.py --folders "<rec>\\processed" "<rec>\\processed_nosmooth"
+
+Notes on reading it: trunk_forward is measured from each run's own usual position, so it is
+re-referenced here to the median over the shared frames. MediaPipe smooths its landmarks
+across frames unless run with --no-mediapipe-smoothing, so its "raw" jitter is already
+filtered; compare jitter only between runs made the same way.
 """
 import argparse
 import csv
@@ -164,6 +174,28 @@ def segment_cv(run, idx):
     return out
 
 
+RELATIVE = ("trunk_forward_mm",)          # measured from the run's own median position
+
+
+def rereference(run, idx):
+    """Measures taken relative to a run's own median (trunk_forward) are re-zeroed on the shared frames,
+    so a whole-session run and a part-session run can be compared."""
+    for c in RELATIVE:
+        a = run["angles"].get(c)
+        if a is None:
+            continue
+        a = np.asarray(a, float).copy()
+        sub = a[idx]
+        if np.isfinite(sub).any():
+            a = a - np.nanmedian(sub)
+        run["angles"][c] = a
+
+
+def smoothing_note(run):
+    s = ((run["info"].get("two_d") or {}).get("settings") or {})
+    return "MediaPipe smoothing off" if s.get("smoothing") is False else ""
+
+
 def angle_agreement(A, B, ia, ib):
     rows = []
     for c in A["angles"]:
@@ -198,6 +230,7 @@ def fmt(v, nd=1):
 def compare(folder_a, folder_b, out_dir, start=None, end=None, plot=True):
     A, B = load(folder_a), load(folder_b)
     na, nb = model_name(A), model_name(B)
+    na, nb = (f"{n} ({smoothing_note(r)})" if smoothing_note(r) else n for n, r in ((na, A), (nb, B)))
     if na == nb:
         na, nb = f"{na} ({A['folder'].name})", f"{nb} ({B['folder'].name})"
     ia, ib = match_frames(A["t"], B["t"], start, end)
@@ -210,6 +243,8 @@ def compare(folder_a, folder_b, out_dir, start=None, end=None, plot=True):
               "right hand": GROUPS["right_hand"], "left hand": GROUPS["left_hand"]}
     gm = {g: (group_metrics(A, ia, pts), group_metrics(B, ib, pts)) for g, pts in groups.items()}
     sa, sb = segment_cv(A, ia), segment_cv(B, ib)
+    rereference(A, ia)
+    rereference(B, ib)
     ag = angle_agreement(A, B, ia, ib)
 
     with open(out_dir / "metrics.csv", "w", newline="") as f:
@@ -235,6 +270,8 @@ def compare(folder_a, folder_b, out_dir, start=None, end=None, plot=True):
          "",
          "Neither is ground truth: lower reprojection error and jitter and steadier segments mean more",
          "self-consistent tracking across the cameras, not more anatomically right.",
+         "Jitter is of each run's raw 3D points: MediaPipe with its own smoothing on is already filtered.",
+         "trunk_forward is re-zeroed to each run's median over the shared frames.",
          "",
          f"{'':34s}{na:>{W}s}{nb:>{W}s}"]
     labels = {"2d_found_pct": "2D found (% of camera views)", "3d_present_pct": "3D point present (% frames)",
@@ -286,13 +323,24 @@ def plot_angles(A, B, ia, ib, na, nb, path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recording", help="recording folder, or its label, or 'latest'")
+    ap.add_argument("recording", nargs="?", help="recording folder, or its label, or 'latest'")
+    ap.add_argument("--folders", nargs=2, metavar=("FIRST", "SECOND"),
+                    help="compare these two processed folders instead (same recording)")
     ap.add_argument("--calibration", help="needed only if a model still has to be run")
     ap.add_argument("--models", nargs=2, default=["holistic", "rtmpose"], metavar=("FIRST", "SECOND"))
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--end", type=float)
     ap.add_argument("--rtm-mode", choices=["balanced", "performance", "lightweight"], default="balanced")
     a = ap.parse_args(argv)
+    if a.folders:
+        fa, fb = (Path(f) for f in a.folders)
+        for f in (fa, fb):
+            if not f.is_dir():
+                raise SystemExit(f"Not a folder: {f}")
+        out = fa.parent / f"compare_{fa.name}_vs_{fb.name}{part_name(a.start, a.end)}"
+        return compare(fa, fb, out, a.start, a.end)
+    if not a.recording:
+        raise SystemExit("Give a recording folder, or --folders FIRST SECOND.")
     rec = session_io.find_recording(a.recording)
     folders = []
     for m in a.models:

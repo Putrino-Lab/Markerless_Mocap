@@ -15,6 +15,7 @@ SUBORDINATE. In SUBORDINATE mode the camera takes a frame on each pulse arriving
 Sync in jack (from the Arduino trigger box), and the exposure can be fixed there too,
 as Microsoft recommends for synced cameras.
 """
+import color_settings
 import threading
 import time
 
@@ -80,14 +81,11 @@ class KinectCamera(CameraBase):
                 raise SystemExit(f"{self.label} (Azure Kinect) is set to follow the trigger, but nothing is plugged "
                                  "into its Sync in jack. Plug in the cable from the trigger box, or run "
                                  "acquisition\\configure_sync.py standalone.")
-        self.exposure_us = sync.get("exposure_us")
-        if self.exposure_us:
-            try:
-                self.k4a.exposure_mode_auto = False
-                self.k4a.exposure = int(self.exposure_us)
-            except Exception as e:
-                print(f"Note: couldn't fix {self.label}'s exposure ({e}); it stays automatic.")
-                self.exposure_us = None
+        self.color_settings = color_settings.apply_kinect(self.k4a, color_settings.load()["kinect"],
+                                                          sync_exposure_us=sync.get("exposure_us"))
+        self.exposure_us = self.color_settings.get("exposure_us")
+        for p in self.color_settings.get("problems", []):
+            print(f"Note: {self.label} didn't accept a colour setting ({p}).")
         self.connection = "USB"
         self.profile = {"width": width, "height": height, "fps": fps, "format": "MJPG"}
         self._running = False
@@ -136,6 +134,7 @@ class KinectCamera(CameraBase):
     def summary(self):
         out = super().summary()
         out["exposure_us"] = self.exposure_us
+        out["color_settings"] = self.color_settings
         return out
 
     def read_factory_intrinsics(self):

@@ -13,6 +13,9 @@ Finding cameras, recording, and checking recordings. Run from the repository fol
 | `orbbec_camera.py` | Orbbec Femto Mega, through `pyorbbecsdk` |
 | `kinect_camera.py` | Azure Kinect DK, through `pyk4a` (needs the Azure Kinect SDK) |
 | `simulated_camera.py` | Pretend cameras for testing without hardware (`record_session.py --simulate 3`) |
+| `color_settings.py` | Fixed exposure, gain and white balance for every camera (`ranges`, `set`, `auto`), applied at the start of each recording |
+| `configure_sync.py`, `trigger.py` | Hardware sync with the Orbbec hub and the Arduino trigger box (see `hardware/README.md`); `--encoders` logs the encoder brace |
+| `lsl_events.py` | `record_session.py --lsl`: recording start and stop on Lab Streaming Layer, for lining up EMG |
 
 ## What a recording contains
 

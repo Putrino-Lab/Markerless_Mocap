@@ -92,3 +92,25 @@ The cameras start first and wait; then the Arduino starts pulsing. At the end th
 - **"nothing is plugged into its Sync in jack"**: the Kinect checks for the cable before starting. Plug the 3.5 mm into Sync in.
 - **A camera has fewer frames than pulses**: a loose cable, or that camera is still STANDALONE.
 - **"Can't open COMx"**: close the Arduino IDE's Serial Monitor.
+
+## The encoder brace (ground truth for elbow and wrist angles)
+
+A 3D-printed hinge worn on the outside of the joint, with an Adafruit AS5600 magnetic angle sensor on its axis and a diametric magnet in the shaft. The trigger box reads it once per frame (firmware 1.1), so every video frame has a measured angle.
+
+Wiring: AS5600 boards → STEMMA QT cables → TCA9548A multiplexer (channel 0 = elbow, 1 = wrist) → the Arduino's SDA and SCL header pins, 5 V and GND (Adafruit's AS5600 and TCA9548A boards accept 3-5 V). For a cable longer than about 50 cm, put a pair of SparkFun Qwiic Differential I2C breakouts (PCA9615) in between, joined by a Cat5e/6 cable.
+
+1. Print `prints/encoder_brace.scad` (forearm, upper and cap parts). Glue the magnet into the shaft end, its poles across the face (diametric).
+2. Upload `sync_trigger.ino` (1.1). In the Serial Monitor: `ENC CHECK` should print `magnet=ok` for each channel. `weak`: the magnet is too far, `strong`: too close.
+3. Record: `python acquisition\record_session.py --label brace-test --trigger auto --encoders`. The recording gets `encoders.csv`.
+4. Compare: `python processing\encoder_compare.py "<recording>\processed" --measure R_elbow_flexion_deg --channel 0 --zero 0 3` (hold the arm straight for the first 3 s).
+
+## Prints
+
+`prints/` holds OpenSCAD files (free, openscad.org): open one, set the `part`/`which` value at the top, F6 to render, F7 to export an STL for the slicer.
+
+| File | What | Print |
+|---|---|---|
+| `sync_box.scad` | Enclosure for the trigger box: Arduino, two RJ45 breakouts, two 3.5 mm jacks, LED | base and lid, PETG/PLA, 20% infill |
+| `encoder_brace.scad` | The encoder brace: forearm part, upper part, sensor cap | PETG, 4 walls, 30% infill |
+| `aperture_gauges.scad` | Cylinders of 20-100 mm for grip-aperture checks | PLA, measure each after printing |
+| `wrist_wedges.scad` | 15-60° wedges for wrist-angle checks | PLA, check each with a goniometer |

@@ -158,11 +158,19 @@ def fill_gaps(xyz, max_gap=10):
 
 # ------------------------------------------------------------------ smoothing
 
-def _design(cutoff_hz, fps, order):
-    passes = 2                                            # filtfilt runs the filter twice
+def corrected_wn(cutoff_hz, fps, order, passes=2):
+    """Normalized cutoff (0-1, 1 = Nyquist) for scipy's butter() so that running the filter
+    `passes` times (filtfilt = 2) gives -3 dB at cutoff_hz. The double pass's correction is
+    applied to the analogue (prewarped) frequency, then mapped back: correcting the digital
+    frequency directly, as before, put the real cutoff about 7% too high at 30 fps
+    (6.4 Hz for 6 Hz, 9.0 for 8)."""
     correction = (2 ** (1 / passes) - 1) ** (1 / (2 * order))
-    wn = min(cutoff_hz / correction / (fps / 2), 0.99)
-    return butter(order, wn)
+    warped = np.tan(np.pi * cutoff_hz / fps) / correction
+    return min(2 / np.pi * np.arctan(warped), 0.99)
+
+
+def _design(cutoff_hz, fps, order):
+    return butter(order, corrected_wn(cutoff_hz, fps, order))
 
 
 def lowpass(xyz, fps, cutoff_hz, order=2):

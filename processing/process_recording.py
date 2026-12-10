@@ -95,6 +95,11 @@ class Tee:
         return getattr(self.streams[0], name)
 
 
+
+# Seconds per frame for three cameras on the ARC laptop (Dec 2026): MediaPipe Holistic
+# 0.53, RTMPose balanced on CPU 1.63; the range allows for slower and faster machines.
+SECONDS_PER_FRAME = {"holistic": (0.4, 0.7), "tasks": (0.4, 0.7), "rtmpose": (1.2, 2.0)}
+
 def find_calibration(path):
     path = Path(str(path))
     if not path.exists() and not str(path).lower().endswith(".toml"):
@@ -110,6 +115,22 @@ def find_calibration(path):
     if not path.exists():
         raise SystemExit(f"Calibration not found: {path}")
     return path
+
+
+def check_camera_movement(cal_path, recording):
+    """When the calibration file sits in its own calibration recording, check that no camera moved
+    between that recording and this one. Never stops processing; returns the result or None."""
+    calib_rec = cal_path.parent
+    if not (calib_rec / "session.json").exists() or calib_rec.resolve() == Path(recording).resolve():
+        return None
+    try:
+        import camera_moved
+        res = camera_moved.check(calib_rec, recording, quiet=True)
+    except Exception as e:                       # noqa: BLE001  (a check, not a step)
+        print(f"  (couldn't check for camera movement: {e})")
+        return None
+    print("  " + camera_moved.report(res).replace("\n", "\n  "))
+    return res
 
 
 def calibration_up(cal_path, cams):
@@ -153,9 +174,12 @@ def get_2d(cl, out, args):
     else:
         n = len(cl["keep"])
         name = "RTMPose" if args.model == "rtmpose" else f"MediaPipe ({args.model})"
+        lo, hi = SECONDS_PER_FRAME.get(args.model, (0.4, 0.7))
+        scale = len(cl["cams"]) / 3
         print(f"  {name} on {n} frames x {len(cl['cams'])} cameras. Expect roughly "
-              f"{n / 2.5 / 60:.0f}-{n / 1.5 / 60:.0f} minutes. Leave this window open; if it closes, run the "
-              "same command again and it carries on.")
+              f"{n * lo * scale / 60:.0f}-{n * hi * scale / 60:.0f} minutes. Leave this window open; if it closes, "
+              "run the same command again and it carries on.")
+        detect_2d.check_mediapipe_version(args.model)
         opts = detect_2d.model_options(args.model, smoothing=not args.no_mediapipe_smoothing,
                                        rtm_mode=args.rtm_mode, rtm_backend=args.rtm_backend)
         if regions:
@@ -223,6 +247,7 @@ def _process(args, recording, out):
         dst.unlink()
     shutil.copyfile(cal_path, dst)
     print(f"  {n} frames ({cl['seconds'][-1] - cl['seconds'][0]:.0f} s), calibration {cal_path}")
+    check_camera_movement(Path(cal_path), recording)
 
     print("\n[2/6] 2D points in each camera")
     kp, kp_info = get_2d(cl, out, args)
@@ -286,7 +311,9 @@ def _process(args, recording, out):
     if args.demo:
         import make_demo_video
         make_demo_video.make_demo(out, recording=recording)
-    print(f"\nDone in {(time.time() - t_start) / 60:.1f} min. Open {out / 'viewer.html'}")
+    viewer = out / "viewer.html"
+    tail = f" Open {viewer}" if viewer.exists() else ""
+    print(f"\nDone in {(time.time() - t_start) / 60:.1f} min.{tail}")
     return out
 
 
