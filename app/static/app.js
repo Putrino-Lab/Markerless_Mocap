@@ -5,7 +5,7 @@
 // (the live skeleton and board) several times a second while the live tracking is on.
 
 const APP_NAME = "ARCHIE";                              // the system's name on the page
-const APP_LONG = "ARC Holistic Impairment Evaluator";   // what the letters stand for
+const APP_LONG = "ARC Human Insight & Enablement";   // what the letters stand for
 const TOKEN = document.body.dataset.token;
 let S = null;            // the app's state, from /api/state
 let P = null;            // the tests (FMA-UE, ARAT): their tasks, items and score choices
@@ -153,6 +153,7 @@ const stepById = (id) => S.steps.find((s) => s.id === id);
 function render() {
   if (!S) return;
   $("practice").hidden = !S.app.simulate;
+  document.body.classList.toggle("practice", !!S.app.simulate);
   $("app-name").textContent = APP_NAME;
   $("app-long").textContent = APP_LONG;
   const have = !!S.session;

@@ -1,4 +1,4 @@
-"""ARCHIE (the ARC Holistic Impairment Evaluator), the mocap app: a page with a button for every
+"""ARCHIE (ARC Human Insight & Enablement), the mocap app: a page with a button for every
 step of a session, from checking the cameras to the processed results, for anyone running a
 session (a PT, an RA, a student).
 

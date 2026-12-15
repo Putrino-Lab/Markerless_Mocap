@@ -1,4 +1,4 @@
-' Makes the ARCHIE shortcuts: on the desktop (ARCHIE, ARCHIE Practice) and in the Start menu
+' Makes the ARCHIE shortcuts: on the desktop (ARCHIE) and in the Start menu
 ' (an ARCHIE folder with those two and Update ARCHIE). Run by make_shortcuts.bat with the
 ' repository folder as its argument. The shortcuts start cmd.exe with the .bat file, so
 ' Windows lets them be pinned to the taskbar.
@@ -25,7 +25,12 @@ Sub Make(folder, name, bat, desc)
 End Sub
 
 Make desk, "ARCHIE", "Start ARCHIE.bat", "ARCHIE: record and process a mocap session"
-Make desk, "ARCHIE Practice", "Practice ARCHIE.bat", "ARCHIE with pretend cameras, for practice"
+' Only the real ARCHIE goes on the desktop, so nobody opens practice mode by mistake;
+' an older ARCHIE Practice shortcut there is removed (it stays in the Start menu).
+If fs.FileExists(desk & "\ARCHIE Practice.lnk") Then
+    fs.DeleteFile desk & "\ARCHIE Practice.lnk"
+    WScript.Echo "  removed " & desk & "\ARCHIE Practice.lnk (practice is in the Start menu)"
+End If
 Make progs, "ARCHIE", "Start ARCHIE.bat", "ARCHIE: record and process a mocap session"
 Make progs, "ARCHIE Practice", "Practice ARCHIE.bat", "ARCHIE with pretend cameras, for practice"
 Make progs, "Update ARCHIE", "Update ARCHIE.bat", "Get the newest ARCHIE code from GitHub"

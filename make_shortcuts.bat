@@ -1,6 +1,7 @@
 @echo off
 setlocal
-rem Puts ARCHIE on the desktop and in the Start menu: ARCHIE, ARCHIE Practice and Update ARCHIE.
+rem Puts ARCHIE on the desktop, and an ARCHIE folder in the Start menu: ARCHIE, ARCHIE Practice
+rem and Update ARCHIE.
 rem Double-click it once on each laptop (run it again if this folder moves). Right-click a
 rem shortcut in the Start menu and choose "Pin to taskbar" to have it one click away.
 set "REPO=%~dp0"

@@ -1,6 +1,6 @@
 # ARCHIE, the mocap app
 
-ARCHIE is the ARC Holistic Impairment Evaluator: the app that runs a session.
+ARCHIE (ARC Human Insight & Enablement) is the app that runs a session.
 
 The app runs a whole session with buttons, so anyone can do it: a PT, an RA, a student,
 or whoever takes over this project. It does exactly what the command-line steps in
@@ -16,8 +16,10 @@ the repository folder). A black window opens, then
 the app in the browser at http://127.0.0.1:8765. Keep the black window open; closing it
 closes the app. Only this computer can reach the page.
 
-**Shortcuts:** double-click `make_shortcuts.bat` once on each laptop. It puts **ARCHIE** and
-**ARCHIE Practice** on the desktop and an ARCHIE folder in the Start menu (with **Update ARCHIE**);
+**Shortcuts:** double-click `make_shortcuts.bat` once on each laptop. It puts **ARCHIE** on the
+desktop and an ARCHIE folder in the Start menu (ARCHIE, **ARCHIE Practice**, **Update ARCHIE**);
+practice mode isn't on the desktop, so nobody opens it for a real session by mistake (its page has
+an amber PRACTICE badge and an amber line under the top bar);
 right-click one there and **Pin to taskbar** to have it one click away. Run it again if the
 repository folder moves.
 
