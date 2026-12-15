@@ -26,8 +26,19 @@ recording ──► session_io.py (line cameras up) ──► detect_2d.py (Medi
 | `angles.py` | Elbow flexion, shoulder elevation, wrist flexion, grip aperture, hand closure, wrist speed, trunk forward movement and lean; clap detection |
 | `make_viewer.py` + `viewer_template.html` | The interactive viewer: camera videos with 2D points and the 3D skeleton projected back, a 3D view you can turn and zoom, angles before and after filtering, a quality timeline |
 | `make_demo_video.py` | The same as a 1080p MP4 for slides |
+| `rtmpose_detector.py` | RTMPose as a second 2D detector (`--model rtmpose`): body with feet plus a hand model on a box around each wrist, in the same 75-point layout |
+| `compare_detectors.py` | MediaPipe vs RTMPose on one recording (or any two processed folders, `--folders`): 2D and 3D coverage, reprojection error, jitter, segment-length spread, and how far apart the joint angles are |
+| `camera_moved.py` | Did a camera move since the calibration? Compares the still background; `process_recording.py` runs it by itself |
+| `opensim_fit.py` | Skeleton fit: `export` writes a Pose2Sim project (HALPE_26 .trc); `run`, in the Pose2Sim environment, scales an OpenSim model and runs inverse kinematics |
+| `validate_static.py` | Our angles and hand measures against goniometer readings, gauges and wedges held during a staff session |
+| `encoder_compare.py` | Our elbow or wrist angle against the encoder brace, frame by frame (hardware-triggered recordings) |
+| `gait_events.py` | Heel strikes, toe offs, stride, step and stance times, step length and symmetry from a walking recording |
+| `emg_align.py` | EMG from a LabRecorder .xdf onto the video's frames (RMS envelope per frame) |
+| `export_hand_labels.py` | Hand-keypoint training labels from frames where 3+ cameras agree (multiview bootstrapping), COCO format. A hand model fine-tuned on them is used with `process_recording.py ... --model rtmpose --rtm-hand-model <file.onnx>` |
 | `check_tracking.py` | When the 3D looks wrong: tells a camera following someone else apart from a calibration that doesn't fit, from the 2D points alone |
 | `pick_regions.py` | Draw a box around the patient in each camera so MediaPipe ignores the therapist (`regions.json`) |
+| `live_tracker.py` | For the app: the skeleton (MediaPipe, lightest setting) and the board on the cameras' live pictures, a few times a second; nothing saved |
+| `board_detect.py` | Recognises the ChArUco board (ours first, else any by its dictionary and size), finds its corners, says whether it's held still |
 | `session_io.py` | Reads a recording, lines the cameras up in time, reads frames by number, writes videos |
 | `keypoints.py` | The 75 points (33 body, 21 per hand) and how they connect |
 

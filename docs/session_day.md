@@ -6,7 +6,7 @@ For a practice session on yourself it's the same, with you as the participant an
 
 Commands go in the **Miniforge Prompt**, from the repository folder. Every command takes a recording's label (`calib-start`, `arat`) or `latest`, so you never type a folder name.
 
-> **The easy way:** double-click `Start Mocap.bat` and follow the buttons ([using_the_app.md](using_the_app.md)). The app runs exactly these steps, checks each result, and records which ARAT/FMA-UE item starts when. The commands below do the same by hand.
+> **The easy way:** double-click the **ARCHIE** shortcut (`Start ARCHIE.bat`) and follow the buttons ([using_the_app.md](using_the_app.md)). The app runs exactly these steps, checks each result, and records which ARAT/FMA-UE item starts when. The commands below do the same by hand.
 
 ## What to bring
 

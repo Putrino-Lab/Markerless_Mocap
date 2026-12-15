@@ -20,6 +20,7 @@ A camera can record several takes one after another without being restarted
 (camera_service.py): each start_writer() begins a new folder with fresh counts.
 """
 import csv
+import math
 import queue
 import threading
 import time
@@ -80,6 +81,7 @@ class CameraBase:
         self.video_path = None
         self.csv_path = None
         self.thread = None
+        self.color_now = None            # the colour settings in use, as read_color() last saw them
 
     # -- implemented by each camera type ------------------------------------------
     def start(self):
@@ -90,6 +92,16 @@ class CameraBase:
 
     def read_factory_intrinsics(self):
         """Fill self.factory_intrinsics with the lens values stored in the camera, if it has them."""
+
+    def read_color(self):
+        """The exposure, gain and white balance in use now (see color_settings.read_*), or None if
+        this camera type can't say."""
+        return None
+
+    def apply_color(self, settings):
+        """Apply one kind's block of config/color_settings.json while streaming; returns what the
+        camera accepted. Camera types that can't change it raise ValueError."""
+        raise ValueError(f"{self.label} can't change its exposure from here.")
 
     # -- shared --------------------------------------------------------------------
     def put_frame(self, jpeg, device_index="", timestamp_us="", system_timestamp_us="",
@@ -148,6 +160,23 @@ class CameraBase:
         if len(t) < 2 or time.monotonic() - t[-1] > 1.0:
             return 0.0
         return (len(t) - 1) / (t[-1] - t[0])
+
+    def timing(self):
+        """How the frames are arriving now: age_ms (since the newest), phase_s (where in the frame
+        period they arrive, on the computer's clock, so cameras can be compared) and dropped_3s
+        (gaps in the last 3 seconds, in frames)."""
+        t = list(self.arrivals)
+        now = time.monotonic()
+        if not t:
+            return dict(age_ms=None, phase_s=None, dropped_3s=0)
+        period = 1.0 / float(self.profile.get("fps") or 30)
+        recent = [x for x in t if now - x < 3.0]
+        dropped = sum(max(round((b - a) / period) - 1, 0) for a, b in zip(recent, recent[1:]))
+        last = t[-30:]
+        c = sum(math.cos(2 * math.pi * (x % period) / period) for x in last)
+        s = sum(math.sin(2 * math.pi * (x % period) / period) for x in last)
+        phase = (math.atan2(s, c) / (2 * math.pi)) % 1.0 * period
+        return dict(age_ms=round((now - t[-1]) * 1000, 1), phase_s=phase, dropped_3s=int(dropped))
 
     def summary(self):
         return {

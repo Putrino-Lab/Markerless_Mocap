@@ -15,6 +15,8 @@ On its own, in the Miniforge Prompt (mocap-capture environment):
 Needs pyserial (in envs\\capture.yml).
 """
 import argparse
+import csv
+import queue
 import re
 import threading
 import time
@@ -57,6 +59,8 @@ class TriggerBox:
             except serial.SerialException as e:
                 raise SystemExit(f"Can't open {port} ({e}). Close the Arduino IDE's Serial Monitor and try again.")
         self.port, self.link = port, link
+        self._reader, self._queue, self._log = None, queue.Queue(), None
+        self.encoders = 0
         self.version = self._hello()
         st = self.status()
         self.trim_ppm = st.get("trim_ppm", 0)
@@ -87,12 +91,22 @@ class TriggerBox:
                              "Upload hardware/sync_trigger/sync_trigger.ino to it with the Arduino IDE.")
         return line
 
+    def _next_line(self, timeout):
+        """The next line that isn't an encoder reading: from the background reader when
+        encoders are being logged, otherwise straight from the port."""
+        if self._reader is not None:
+            try:
+                return self._queue.get(timeout=timeout)
+            except queue.Empty:
+                return ""
+        return self._readline(timeout)
+
     def command(self, text, expect=None, timeout=1.5):
         self.link.write((text + "\n").encode())
         self.link.flush()
         end = time.monotonic() + timeout
         while time.monotonic() < end:
-            line = self._readline(0.3)
+            line = self._next_line(0.3)
             if not line:
                 continue
             if line.startswith("ERR"):
@@ -120,7 +134,67 @@ class TriggerBox:
         self.command(f"TRIM {int(round(ppm))}", "OK TRIM")
         self.trim_ppm = int(round(ppm))
 
+    # -------------------------------------------------- encoder brace (firmware 1.1)
+
+    def enable_encoders(self):
+        """Look for the brace's AS5600 encoders; returns how many answered."""
+        try:
+            self.encoders = parse(self.command("ENC ON", "OK ENC")).get("n", 0)
+        except RuntimeError as e:
+            raise SystemExit(f"The trigger box didn't accept ENC ({e}). Upload sync_trigger.ino version 1.1 or later.")
+        return self.encoders
+
+    def check_encoders(self):
+        """One reading per channel with the magnet's state, for assembling the brace."""
+        self.link.write(b"ENC CHECK\n")
+        self.link.flush()
+        out, end = [], time.monotonic() + 2.0
+        while time.monotonic() < end and len(out) < 2:
+            line = self._next_line(0.3)
+            if line.startswith("ENCCHK"):
+                out.append(line)
+        return out
+
+    def log_encoders(self, path, pulses_at_start=None):
+        """Write every 'E <pulse> <raw0> <raw1>' line to path (CSV) from a background thread
+        until stop_logging(). Other lines still reach command()."""
+        f = open(path, "w", newline="")
+        w = csv.writer(f)
+        w.writerow(["pulse", "raw0", "raw1", "deg0", "deg1", "host_time_s"])
+        self._log = (f, w)
+        self._reading = True
+
+        def run():
+            while self._reading:
+                line = self._readline(0.2)
+                if not line:
+                    continue
+                if line.startswith("E "):
+                    try:
+                        _, pulse, r0, r1 = line.split()
+                        r0, r1 = int(r0), int(r1)
+                    except ValueError:
+                        continue
+                    deg = [f"{r * 360 / 4096:.2f}" if r >= 0 else "" for r in (r0, r1)]
+                    w.writerow([pulse, r0, r1, *deg, f"{time.monotonic():.4f}"])
+                else:
+                    self._queue.put(line)
+
+        self._reader = threading.Thread(target=run, daemon=True)
+        self._reader.start()
+
+    def stop_logging(self):
+        if self._reader is None:
+            return
+        self._reading = False
+        self._reader.join(timeout=2)
+        self._reader = None
+        f, _ = self._log
+        f.close()
+        self._log = None
+
     def close(self):
+        self.stop_logging()
         try:
             self.link.close()
         except Exception:
@@ -128,7 +202,7 @@ class TriggerBox:
 
     def summary(self):
         return {"device": "Arduino sync_trigger", "port": self.port, "firmware": self.version,
-                "trim_ppm": self.trim_ppm}
+                "trim_ppm": self.trim_ppm, "encoders": self.encoders}
 
 
 class SimulatedTrigger:
@@ -160,11 +234,25 @@ class SimulatedTrigger:
     def set_trim(self, ppm):
         self.trim_ppm = ppm
 
+    def enable_encoders(self):
+        self.encoders = 0
+        return 0
+
+    def check_encoders(self):
+        return []
+
+    def log_encoders(self, path, pulses_at_start=None):
+        with open(path, "w", newline="") as f:
+            csv.writer(f).writerow(["pulse", "raw0", "raw1", "deg0", "deg1", "host_time_s"])
+
+    def stop_logging(self):
+        pass
+
     def close(self):
         pass
 
     def summary(self):
-        return {"device": "simulated", "port": "simulated", "firmware": "simulated", "trim_ppm": 0}
+        return {"device": "simulated", "port": "simulated", "firmware": "simulated", "trim_ppm": 0, "encoders": 0}
 
 
 def open_trigger(port):

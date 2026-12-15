@@ -1,4 +1,6 @@
-# The mocap app
+# ARCHIE, the mocap app
+
+ARCHIE is the ARC Holistic Impairment Evaluator: the app that runs a session.
 
 The app runs a whole session with buttons, so anyone can do it: a PT, an RA, a student,
 or whoever takes over this project. It does exactly what the command-line steps in
@@ -9,14 +11,20 @@ The step-by-step guide for the person running a session is inside the app: the
 
 ## Starting it
 
-Double-click **`Start Mocap.bat`** in the repository folder. A black window opens, then
+Double-click the **ARCHIE** shortcut on the desktop or in the Start menu (or **`Start ARCHIE.bat`** in
+the repository folder). A black window opens, then
 the app in the browser at http://127.0.0.1:8765. Keep the black window open; closing it
 closes the app. Only this computer can reach the page.
 
-For a desktop shortcut: right-click `Start Mocap.bat`, **Send to**, **Desktop (create shortcut)**,
-and rename the shortcut "Start Mocap".
+**Shortcuts:** double-click `make_shortcuts.bat` once on each laptop. It puts **ARCHIE** and
+**ARCHIE Practice** on the desktop and an ARCHIE folder in the Start menu (with **Update ARCHIE**);
+right-click one there and **Pin to taskbar** to have it one click away. Run it again if the
+repository folder moves.
 
-**Practice mode:** `Practice Mocap.bat` runs the whole session with pretend cameras and quick
+**Getting the newest version:** **Update ARCHIE** (or `Update ARCHIE.bat`) downloads the newest code
+for the branch the laptop is on from GitHub. It never uploads anything and never adds files.
+
+**Practice mode:** `Practice ARCHIE.bat` (the **ARCHIE Practice** shortcut) runs the whole session with pretend cameras and quick
 practice versions of calibration and processing (`app/practice/`). Its data goes to
 `Documents\mocap-practice`, separate from real recordings. Use it to train someone new.
 
@@ -24,32 +32,85 @@ practice versions of calibration and processing (`app/practice/`). Its data goes
 
 The same setup as the command line: Miniforge, the `mocap-capture` and `mocap-process`
 environments, and the camera drivers ([README](../README.md), "Install"). The app itself uses
-only Python's standard library, so it needs nothing extra.
+only Python's standard library (and OpenCV, which `mocap-capture` has, to show the boxes' pictures), so it
+needs nothing extra. The live skeleton uses MediaPipe in `mocap-process`.
 
 ## The page
 
-Three columns: the steps on the left (a test's step opens into its list of tasks), what to do
-now in the middle, and the cameras' **live view** on the right. The live view replaces the old
-pop-up preview: while it's on, `acquisition/camera_service.py` keeps every camera streaming and
-the page shows a small picture from each, about 15 times a second, through the app
-(`/api/preview/<camera>.jpg`, which needs the page's token). Click a picture to make it bigger.
+A dark single page with two parts, picked at the top.
+
+**Capture**, while the participant is there:
+
+- **Left:** the session's steps; **Cameras**: each camera's live frame rate, picture size,
+  frame age, timing against the first camera and frames dropped in the last 3 s, the sync
+  (hardware: how far apart the frames arrive; software: matched by time stamps in processing),
+  and the exposure; **Live tracking**: the skeleton, the calibration board and centre lines on
+  the pictures.
+- **Middle:** the cameras' live pictures, about 15 a second each (`acquisition/camera_service.py`
+  keeps every camera streaming; the page gets small copies through `/api/preview/<camera>.jpg`,
+  which needs the page's token). Click one to make it bigger. Above them, the record bar: the take
+  recording and its time, or the next task, ready to record.
+- **Right:** what to do now, the calibration helper, or the FMA-UE/ARAT recorder.
+
+**Process & Playback**, after the session: calibrating, the boxes around the participant (drawn on
+a picture from each camera, on the page), processing with its progress, every take, and the
+selected take's own viewer (`viewer.html`) inside the page. The page loads the viewer and its
+videos through `/take/<token>/<test>/<take>/...`, which serves only files in that take's
+`processed` folder, with byte ranges so the videos can seek.
+
+### Live tracking
+
+`processing/live_tracker.py` runs in `mocap-process` while the cameras are on and something is
+asked of it. It takes each camera's newest small picture from the camera service a few times a
+second (5 by default) and:
+
+- **Skeleton:** MediaPipe at its lightest setting (Holistic with model complexity 0 for body and
+  hands, or Pose for the body only). Colours as in the viewer: right side blue, left red, right
+  hand cyan, left hand orange. In the recorder, a line under the record button says whether each
+  camera sees the arm being tested. Nothing from it is saved: the recordings are processed
+  afterwards with the full model (`detect_2d.py`).
+- **Board:** `processing/board_detect.py` finds the ChArUco board by itself: our board
+  (`config/charuco_board.toml`) first, otherwise any ChArUco board by its marker dictionary and
+  number of squares. It is outlined green when held still and yellow while it moves. It turns on
+  by itself during a calibration recording, when the right-hand panel counts the still views per
+  camera and the still views two cameras share, and marks on the pictures where the board has
+  been. A board that isn't ours has no known size: the app asks for one square's size in mm,
+  and calibration waits for it, then runs `calibrate.py --board <that board>`.
+- In practice mode the skeleton is a pretend one around the practice cameras' dot, and the
+  practice cameras show a pretend board that holds still and moves.
+
+### Exposure
+
+**Auto-set exposure for this room** (Cameras): every camera goes to automatic exposure and white
+balance for 2.5 s, then each kind of camera (Femto, Kinect) is fixed at the median of what its
+cameras picked, so cameras of a kind keep the same shutter time. It's saved in
+`config/color_settings.json` and applied at every start, like `acquisition/color_settings.py set`.
+**Fix** on a camera sets a value by hand for its kind; **Back to automatic** undoes it. Never
+during a take. The camera service does it (`POST /exposure`), so the cameras keep streaming.
+
+### Keys
+
+In Capture, recording a test: **Space** starts and stops a take, **←/→** go to the previous or
+next task, **0-3** score the item marked with the keys (the first one not scored yet), **S** and
+**B** turn the skeleton and the board on and off, **Alt+1…** makes a camera's picture big, **?**
+lists them.
 
 ## What it does at each step
 
 | Step | Runs | Checks |
 |---|---|---|
-| Check the cameras | `acquisition/check_devices.py` (the live view turns off first: it needs the cameras to itself) | Every camera found, all on USB 3 |
-| Aim the cameras | Turns the live view on | Nothing recorded |
-| Start / end calibration | A 90-second take through the camera service into `<date>_<time>_<ID>-v<visit>_calib-start`, then `check_session.py` | 30 fps, few dropped frames, cameras within half a frame |
+| Check the cameras | `acquisition/check_devices.py` (the cameras turn off first: it needs them to itself) | Every camera found, all on USB 3 |
+| Aim the cameras | Turns the cameras on (with the skeleton, if it's on) | Nothing recorded |
+| Start / end calibration | A 90-second take through the camera service into `<date>_<time>_<ID>-v<visit>_calib-start`, with the board finder on, then `check_session.py` | 30 fps, few dropped frames, cameras within half a frame |
 | Record the FMA-UE / ARAT | Task by task: each Start/Stop is one take through the camera service | Each take's frame rate and dropped frames, straight away |
-| Calibrate the cameras | `processing/calibrate.py` on the end calibration, then on the start one with `--floor` and `--compare` | Leftover error, board square size, cameras not moved, camera heights |
-| Draw boxes | `processing/pick_regions.py` on the longest take; the boxes are copied to every take | A box in every camera |
+| Calibrate the cameras | `processing/calibrate.py` on the end calibration, then on the start one with `--floor` and `--compare` (and `--board` for a board that isn't ours) | Leftover error, board square size, cameras not moved, camera heights |
+| Draw boxes | On the page: a frame from the middle of the longest take per camera; the boxes go into its `regions.json` and are copied to every take. (`processing/pick_regions.py`, the older window per camera, is still there: **Use the separate window**) | A box in every camera |
 | Process | `processing/process_recording.py` for every kept take not processed yet, then `processing/export_assessment.py` and `processing/check_tracking.py` (on the longest take) for each test | Each take processed; arm coverage; the cameras agree |
-| See the results | Opens the export folder, `takes_index.csv`, and each take's `viewer.html` and `summary.txt` | |
+| See the results | Each take's viewer in the page; Files opens the export folder, `takes_index.csv` and the tracking check | |
 
-Calibration, the camera check and processing run as programs in `mocap-capture` or
-`mocap-process`, by activating the environment exactly as you would in a Miniforge Prompt. The
-camera service runs in `mocap-capture` too; it stops when the app closes.
+Calibration, the camera check, processing and the live tracking run as programs in
+`mocap-capture` or `mocap-process`, by activating the environment exactly as you would in a
+Miniforge Prompt. The camera service runs in `mocap-capture` too; it stops when the app closes.
 
 Green means fine, amber means fine but read the note, red means redo it. The rules are in
 `app/session.py` (`parse_*`) and `acquisition/camera_service.py` (`verdict`), with the same

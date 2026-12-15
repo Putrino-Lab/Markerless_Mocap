@@ -100,6 +100,22 @@ It takes a few seconds and needs no 3D. It reports one of:
   Make each box generous: head to knees, both arms at full reach, and the table where the hands work, if there is one.
 - **The calibration doesn't fit**: both cameras follow the same body, but a camera was moved or turned after the board was recorded. The 3D can't be trusted with that calibration. Use a calibration recorded with the cameras exactly as they were; this is why the protocol records the board at the start and the end of every session.
 
+## Comparing MediaPipe with RTMPose
+
+RTMPose is a top-down detector (find the person, then place the points in a box around them); a top-down detector did better than bottom-up OpenPose in a published rehab-hospital comparison, and Pose2Sim uses RTMPose. To try it on a recording MediaPipe has already processed, install it into the processing environment once:
+```bat
+conda activate mocap-process
+python -m pip install onnxruntime==1.20.1 tqdm
+python -m pip install --no-deps rtmlib==0.0.16
+```
+`--no-deps` matters: without it pip adds a second OpenCV and a NumPy that MediaPipe can't use. The models download once, to `%USERPROFILE%\.cache\rtmlib` (Pose2Sim's downloads are reused).
+
+Then, with the calibration MediaPipe's run used:
+```bat
+python processing\compare_detectors.py "<recording>" --calibration "<recording>\processed\calibration.toml" --start 60 --end 240
+```
+It reuses MediaPipe's `processed` folder, runs RTMPose on the same stretch into `processed_rtmpose_60-240s`, and writes `compare_holistic_vs_rtmpose_60-240s\summary.txt`, `metrics.csv`, `angles.csv` and `angles.png`. Start with a few minutes; RTMPose runs at a few frames per second per camera on a laptop CPU. Leave out `--start` and `--end` for the whole recording. Neither model is ground truth: the report shows which is more self-consistent across the cameras and how much the angles change with the detector.
+
 ## Settings worth knowing
 
 | Option | Default | When to change it |

@@ -1,6 +1,7 @@
 """Click through a whole session in a real (headless) browser: simulated cameras for the
 recordings, the practice stand-ins (app/practice) for check_devices, calibration, boxes and processing."""
 import csv
+import json
 import socket
 import sys
 import threading
@@ -34,7 +35,7 @@ def app_url(tmp_path):
 
 
 def wait_done(page, step, status="ok", timeout=60000):
-    page.wait_for_selector(f"#steps .step.{status}[data-select='{step}']", timeout=timeout)
+    page.wait_for_selector(f".steps .step.{status}[data-select='{step}']", timeout=timeout)
 
 
 def test_whole_session(app_url):
@@ -60,83 +61,113 @@ def test_whole_session(app_url):
         page.select_option("#f-side", "right")
         page.fill("#f-op", "OG")
         page.click("#f-go")
-        page.wait_for_selector("#steps .step")
+        page.wait_for_selector("#flow .step")
         chip = page.inner_text("#session-chip")
         assert "P001" in chip and "Jane Doe" in chip and "Stroke" in chip
         assert not page.query_selector("[data-select='record-arat']")   # the ARAT is optional: off by default
         page.click("button[data-add-test='arat']")
         page.wait_for_selector("[data-select='record-arat']")
 
-        page.click("#steps button[data-run='cameras']")
+        page.click("#flow button[data-run='cameras']")
         wait_done(page, "cameras")
 
-        page.click("#steps button[data-run='aim']")                    # the live view, in the page
+        page.click("#flow button[data-run='aim']")                     # the live pictures, in the page
         page.wait_for_selector(".tile img[src^='blob:']", timeout=30000)
+        page.click("label.toggle:has(#ov-skeleton)")                   # the live skeleton
+        page.wait_for_selector("#badges-cam1 .badge.ok:has-text('person')", timeout=20000)
         page.click(".tile[data-tile='cam1']")
-        page.wait_for_selector(".tile.big[data-tile='cam1']")
+        page.wait_for_selector("#grid.has-big .tile.big[data-tile='cam1']")
         page.screenshot(path=str(SHOTS / "aim.png"))
-        page.click("button[data-stop]")
+        page.click(".tile[data-tile='cam1']")
+        page.click("#cams [data-cam-toggle='cam2']")                    # a camera's details and exposure
+        page.wait_for_selector(".cam-row.open[data-cam='cam2'] .kv")
+        page.click("button[data-exposure='lock']")
+        page.wait_for_selector("button[data-exposure='auto']", timeout=15000)
+        assert "fixed at 156" in page.inner_text(".cam-row[data-cam='cam2']")
+        page.click("#rec-bar button[data-stop]")                       # done aiming
         wait_done(page, "aim")
 
-        page.click("#steps button[data-run='calib-start']")
+        page.click("#flow [data-select='calib-start']")
+        page.click("#ctx button[data-run='calib-start']")
+        page.wait_for_selector("#ctx .board-card.found:has-text('Our board')", timeout=30000)   # found by itself
         page.wait_for_selector(".cue.flat", timeout=30000)        # the lay-it-flat cue
-        assert page.is_visible("#rec-banner")
+        assert "rec" in page.get_attribute("#rec-bar", "class")
+        assert page.inner_text("#coach .pairs")                    # views shared by the cameras
         page.screenshot(path=str(SHOTS / "calibration.png"))
         wait_done(page, "calib-start")
         assert page.input_value("#floor") == "3"
+        assert app.state.get("board") is None                     # our usual board: nothing to measure
 
-        page.click("#steps [data-select='record-fma-ue']")
-        page.click("button.task-row[data-task='a2-flexor-synergy']")
-        page.click("button[data-take-start='a2-flexor-synergy']")
-        page.wait_for_selector("button.stop-btn")
+        page.click("#flow [data-select='record-fma-ue']")
+        page.click("#ctx .task-cell[data-task='a2-flexor-synergy']")
+        page.click("#ctx button[data-take-start='a2-flexor-synergy']")
+        page.wait_for_selector("#rec-bar button.stop-btn")
         page.click("button[data-score='a2-elbow-flexion'][data-value='1']")      # scored while recording
         page.wait_for_selector("button.opt.on[data-score='a2-elbow-flexion'][data-value='1']")
+        page.wait_for_selector("#inview .badge.ok", timeout=10000)               # the arm is in view
         page.screenshot(path=str(SHOTS / "recording_take.png"))
-        page.click("button[data-take-stop]")
-        page.wait_for_selector("button.rec-btn:has-text('Record take 2')")
+        page.click("#rec-bar button[data-take-stop]")
+        page.wait_for_selector("#ctx button.rec-btn:has-text('Record take 2')")
         page.click("button[data-score='a2-supination'][data-value='2']")
-        page.click("button[data-take-start='a2-flexor-synergy']")
-        page.wait_for_selector("button.stop-btn")
+        page.keyboard.press(" ")                                                 # Space: record take 2
+        page.wait_for_selector("#rec-bar button.stop-btn")
         page.wait_for_timeout(800)
-        page.click("button[data-take-stop]")
-        page.wait_for_selector("button.rec-btn:has-text('Record take 3')")
+        page.keyboard.press(" ")                                                 # and stop it
+        page.wait_for_selector("#ctx button.rec-btn:has-text('Record take 3')")
         page.click("button[data-score='a2-elbow-flexion'][data-value='2']")      # take 2 is better
         page.wait_for_selector(".total.main:has-text('Motor A-D 4/66')")
         page.click("button[data-discard='R_a2-flexor-synergy_t2']")             # a bad take after all
         page.wait_for_selector(".total.main:has-text('Motor A-D 3/66')")
         page.screenshot(path=str(SHOTS / "two_takes.png"))
-        page.click("button.task-row[data-task='a1-reflexes']")                # scored without a recording
-        page.click("button[data-score='a1-flexors'][data-value='2']")
+        page.keyboard.press("ArrowLeft")                                         # the reflexes: no recording
+        page.wait_for_selector(".task-name:has-text('Reflexes')")
+        page.keyboard.press("2")                                                 # scores the keyed item
         page.wait_for_selector(".total.main:has-text('Motor A-D 5/66')")
         page.click("button[data-goto-task]:has-text('Next')")
         page.wait_for_selector(".task-name:has-text('Flexor synergy')")
 
-        page.click("#steps [data-select='record-arat']")
-        page.click("button[data-take-start='grasp-1']")
-        page.wait_for_selector("button.stop-btn")
+        page.click("#flow [data-select='record-arat']")
+        page.click("#ctx button[data-take-start='grasp-1']")
+        page.wait_for_selector("#rec-bar button.stop-btn")
         page.wait_for_timeout(500)
-        page.click("button[data-take-stop]")
-        page.wait_for_selector("button.rec-btn:has-text('Record take 2')")
+        page.click("#rec-bar button[data-take-stop]")
+        page.wait_for_selector("#ctx button.rec-btn:has-text('Record take 2')")
         page.click("button[data-score='grasp-1'][data-value='3']")
         page.wait_for_selector(".total.main:has-text('Total 3/57')")
 
-        page.click("#steps button[data-run='calib-end']")
+        page.click("#flow button[data-run='calib-end']")
         wait_done(page, "calib-end")
-        page.click("#steps button[data-run='calibrate']")
+
+        page.click("[data-mode='process']")
+        page.click("#after button[data-run='calibrate']")
         wait_done(page, "calibrate")
-        assert page.inner_text("#live-head").find("Off") >= 0              # off for the heavy steps
-        page.click("#steps button[data-run='regions']")
-        wait_done(page, "regions")
-        page.click("#steps button[data-run='process']")
+        assert app.cams.state == "off" and app.tracker.state == "off"   # off for the heavy steps
+        page.click("#after button[data-boxes]")                         # the boxes, drawn on the page
+        page.wait_for_selector("#boxes [data-boxpic='cam2'] img", timeout=10000)
+        page.wait_for_function("[...document.querySelectorAll('#boxes img')].every((i) => i.naturalWidth > 0)")
+        box = page.locator("[data-boxpic='cam1']").bounding_box()
+        page.mouse.move(box["x"] + box["width"] * 0.15, box["y"] + box["height"] * 0.1)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * 0.8, box["y"] + box["height"] * 0.95, steps=5)
+        page.mouse.up()
+        page.wait_for_selector("#boxinfo-cam1:has-text('box')")
+        page.screenshot(path=str(SHOTS / "boxes.png"))
+        page.click("button[data-save-boxes]")
+        wait_done(page, "regions", "check")                         # no box for cam2: a warning, not a stop
+        page.click("#after button[data-run='process']")
         page.wait_for_selector(".progress-row", timeout=30000)
         page.screenshot(path=str(SHOTS / "processing.png"))
         wait_done(page, "process", timeout=90000)
-        page.click("button[data-open='viewer'][data-test='fma-ue'][data-take='R_a2-flexor-synergy_t1']")
+        page.click(".take-item[data-view-test='fma-ue'][data-view-take='R_a2-flexor-synergy_t1']")
+        frame = page.wait_for_selector("#viewer-frame").content_frame()
+        frame.wait_for_selector("h1:has-text('Practice mode')")              # the viewer, inside the page
         page.click("button[data-open='index'][data-test='fma-ue']")
-        page.screenshot(path=str(SHOTS / "results.png"), full_page=True)
+        page.screenshot(path=str(SHOTS / "results.png"))
 
         page.reload()                                              # the session survives a reload
-        page.wait_for_selector("#steps .step.ok[data-select='process']")
+        page.wait_for_selector("#flow .step.ok[data-select='calib-end']")
+        page.click("[data-mode='process']")
+        page.wait_for_selector("#after .step.ok[data-select='process']")
         browser.close()
     assert not errors
 
@@ -146,6 +177,7 @@ def test_whole_session(app_url):
                                                     ("R_a2-flexor-synergy_t2", "discarded"),
                                                     ("R_a1-reflexes_scores", "kept")]
     assert fma[0]["scores"] == {"a2-elbow-flexion": 1, "a2-supination": 2}
+    assert fma[2]["scores"] == {"a1-flexors": 2}
     folder = Path(st["assessments"]["fma-ue"]["folder"])
     index = list(csv.DictReader(open(folder / "export" / "takes_index.csv", encoding="utf-8")))
     assert [r["take_id"] for r in index] == ["R_a2-flexor-synergy_t1"]
@@ -153,10 +185,13 @@ def test_whole_session(app_url):
     arat = Path(st["assessments"]["arat"]["folder"])
     assert (arat / "export" / "arat_right_grasp-1_take1_angles.csv").exists()
     assert (Path(fma[1]["folder"]) / "regions.json").exists() is False             # discarded: not processed
-    assert (Path(fma[0]["folder"]) / "regions.json").exists()
+    boxes = json.loads((Path(fma[0]["folder"]) / "regions.json").read_text())["regions"]
+    assert set(boxes) == {"cam1"} and 80 <= boxes["cam1"][0] < boxes["cam1"][2] <= 640      # cam2: whole picture
+    assert st["steps"]["regions"]["status"] == "check"
     assert st["calibration_used"] == st["recordings"]["calib-start"]
-    assert app.opened[-2].endswith("viewer.html") and app.opened[-1].endswith("takes_index.csv")
+    assert app.opened[-1].endswith("takes_index.csv")
     assert "2 takes processed now" in st["steps"]["process"]["summary"]
     log = ses.log_path(settings, st).read_text()
     assert "camera_service.py" in log and "[take]" in log and "[score]" in log and "process_recording.py" in log
+    assert "live_tracker.py" in log and "[exposure]" in log and "[regions]" in log
     assert "Jane" not in log

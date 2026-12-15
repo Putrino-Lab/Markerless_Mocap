@@ -1,8 +1,17 @@
 "use strict";
+// The mocap app's page: Capture (cameras, calibration, the FMA-UE/ARAT recorder, live skeleton)
+// and Process & Playback (calibrating, the boxes, processing, each take's viewer in the page).
+// Everything comes from the app (app/mocap_app.py): /api/state about every 0.7 s, /api/live
+// (the live skeleton and board) several times a second while the live tracking is on.
+
+const APP_NAME = "ARCHIE";                              // the system's name on the page
+const APP_LONG = "ARC Holistic Impairment Evaluator";   // what the letters stand for
 const TOKEN = document.body.dataset.token;
 let S = null;            // the app's state, from /api/state
 let P = null;            // the tests (FMA-UE, ARAT): their tasks, items and score choices
-let selected = null;     // the step shown in the middle panel ("details" for the participant form)
+let mode = null;         // "capture" or "process"
+let selected = null;     // capture: the step shown in the right-hand panel
+let procSel = null;      // process: {kind: "step", id} or {kind: "take", test, take}
 let showOutput = false;
 let audio = null;
 const beeped = new Set();
@@ -11,18 +20,34 @@ const curTask = {};      // test -> the task shown in the recorder
 const curTake = {};      // "test|arm|task" -> the take being scored ("" = scores without a recording)
 let recClock = null;     // {start: ms} while a take records, for a smooth timer
 
-const PHASES = {
-  before: "Before the participant arrives",
-  with: "With the participant",
-  after: "After the session (the participant can leave)",
-};
+// live tracking (skeleton and board on the pictures)
+let LIVE = {};           // camera -> newest result
+let liveSeen = {};       // camera -> time of the result counted last (coverage)
+let bigTile = null;
+let showGrid = false;
+const openCams = new Set();
+let cover = null;        // the calibration helper's counts for one recording: {key, cams: {...}, pairs: {...}}
+
+const PHASES = { before: "Before the participant arrives", with: "With the participant", after: "After the session" };
 const STATUS_TEXT = { todo: "Not done", ok: "Done", check: "Done: have a look", problem: "Needs redoing", running: "Running" };
 const CONDITIONS = ["Stroke", "Spinal cord injury", "Traumatic brain injury", "Cerebral palsy", "Multiple sclerosis",
   "Parkinson's disease", "Peripheral nerve injury", "Healthy control"];
+const RH0 = 33, LH0 = 54;
+const BODY_LINKS = [[11, 12, "c"], [11, 23, "l"], [12, 24, "r"], [23, 24, "c"], [11, 13, "l"], [13, 15, "l"], [12, 14, "r"],
+  [14, 16, "r"], [15, 17, "l"], [15, 19, "l"], [17, 19, "l"], [15, 21, "l"], [16, 18, "r"], [16, 20, "r"], [18, 20, "r"],
+  [16, 22, "r"], [23, 25, "l"], [25, 27, "l"], [24, 26, "r"], [26, 28, "r"], [0, 7, "c"], [0, 8, "c"], [9, 10, "c"]];
+const LEGS = new Set(["23-25", "25-27", "24-26", "26-28"]);
+const HAND_LINKS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12],
+  [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [0, 17], [17, 18], [18, 19], [19, 20]];
+const SIDE_COLOR = { r: "#2896eb", l: "#eb4646", c: "#c8c8c8", rh: "#50dcff", lh: "#ffaa50" };   // as in the viewer
+const ARM_POINTS = { right: [12, 14, 16], left: [11, 13, 15] };
+const STILL_VIEWS = 20;  // still board views per camera the calibration helper aims for
+const PAIR_VIEWS = 10;   // still views shared by two cameras it aims for
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const mmss = (s) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const $ = (id) => document.getElementById(id);
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -46,12 +71,15 @@ async function poll() {
     S = await r.json();
     render();
   } catch (e) {
-    $("footer").textContent = "Lost contact with the app. Is its black window still open?";
+    $("stage-foot").textContent = "Lost contact with the app. Is its black window still open?";
   }
 }
 
 function setHTML(el, html) {           // only touch the page when something changed
-  if (lastHTML[el.id] !== html) { el.innerHTML = html; lastHTML[el.id] = html; }
+  if (!el) return false;
+  if (lastHTML[el.id] === html) return false;
+  el.innerHTML = html; lastHTML[el.id] = html;
+  return true;
 }
 
 function beep(freq) {
@@ -76,6 +104,8 @@ function takesOf(test, arm, task) {
 }
 function best(test, arm) { return ((S.scores[test] || {})[arm] || {}).best || {}; }
 function totalsOf(test, arm) { return ((S.scores[test] || {})[arm] || {}).totals || []; }
+function busy() { return !!((S.job && S.job.running) || S.take); }
+function camsOn() { return S.cameras.state === "on"; }
 
 function taskState(test, arm, task) {
   const ks = takesOf(test, arm, task.id);
@@ -110,89 +140,68 @@ function scoreTarget(test, arm, task) {
   return ks.find((k) => !k.folder) || null;
 }
 
-// ------------------------------------------------------------------ what to do at each step
-function instructions(step) {
-  const id = step.id;
-  const cal = S.app.calibration_seconds, flat = S.app.flat_at;
-  if (id === "cameras") return `
-    <ol><li>Plug in each camera's <b>power first</b>, then its USB cable straight into the laptop (the Kinect into the port marked "Kinect").</li>
-    <li>Close Orbbec Viewer and Azure Kinect Viewer if they're open.</li>
-    <li>Press <b>Start</b>. Every camera should be listed. The live view turns off while it checks.</li></ol>`;
-  if (id === "aim") return `
-    <ol><li>Press <b>Start</b>: the cameras' pictures appear on the right. Nothing is recorded.</li>
-    <li>Move the tripods until every picture shows the participant's head and shoulders with room above for a raised arm, ${hasTable() ? "the whole table" : "the lap"}, and both hands at full reach forward and out to the side. Click a picture to make it bigger.</li>
-    <li>Lock the tripods and don't move them again until after the end calibration.</li>
-    <li>Press <b>Done aiming</b>. The live view stays on.</li></ol>`;
-  if (id === "calib-start" || id === "calib-end") return `
-    <ol><li>Have the ChArUco board ready. Press <b>Start</b>: it records for ${cal} seconds (${mmss(cal)}). Watch the board in the live view.</li>
-    <li>Move the board <b>slowly</b> through the space where the hands will be: near and far, high and low, down to ${hasTable() ? "the table top" : "lap height"}. Tilt it up, down and sideways, printed side toward the cameras.</li>
-    <li>At ${flat - 2} seconds the app beeps and says so: <b>lay the board flat ${flatPlace()}</b> where a camera can see it and leave it there until the end.</li></ol>
-    ${id === "calib-end" ? "<p class='hint'>The cameras must not have moved since the start calibration.</p>" : ""}`;
-  if (id === "calibrate") return `<p>Works out where every camera is from the calibration recordings. About 10-20 minutes; nothing to do. Leave the laptop plugged in.</p>
-    <p class="hint">The start calibration also sets ${hasTable() ? "the table" : "the surface the board lay on"} as the floor, using the second the board lay flat (shown on the start calibration step). The live view turns off for this.</p>`;
-  if (id === "regions") return `<ol><li>Press <b>Start</b>. A window opens for each camera in turn, showing the longest take.</li>
-    <li>Drag a <b>generous box</b> around the participant: head to knees, both arms at full reach (forward, sideways and overhead)${hasTable() ? ", and the table where the hands work" : ""}.</li>
-    <li>Press <b>Enter</b> for each camera. Every take of the session uses the same boxes.</li></ol>
-    <p class="hint">This stops MediaPipe from following the PT or anyone else in the picture.</p>`;
-  if (id === "process") return `<p>For every kept take: finds the body and hands in every camera with MediaPipe, combines the cameras into 3D, cleans it and works out the joint angles. Then writes one joint-angle file per take, named by task, and an index of every take with its scores.</p>
-    <p>About 1-1.5 hours per 10 minutes of takes. Leave the laptop plugged in and awake. If it stops, press <b>Start</b> again and it carries on with the takes not done yet.</p>`;
-  if (id === "results") return resultsHTML();
-  return "";
+function takeLabel(test, k) {
+  const task = taskById(test, k.task);
+  return `${task ? task.name : "Whole test"}, take ${k.n}`;
 }
 
-function resultsHTML() {
-  const tests = S.session.tests.filter((t) => takesOf(t).length);
-  if (!tests.length) return "<p>Nothing recorded yet.</p>";
-  return tests.map((t) => {
-    const rows = takesOf(t).filter((k) => k.folder && k.status === "kept").map((k) => {
-      const task = taskById(t, k.task);
-      return `<div class="recent-item"><div><b>${esc(task ? task.name : "Whole test")}</b> · ${esc(k.arm)} · take ${k.n}
-        <span class="hint">${k.duration_s != null ? mmss(k.duration_s) : ""}</span></div>
-        <div><button class="small" data-open="viewer" data-test="${t}" data-take="${esc(k.id)}">Viewer</button>
-        <button class="small" data-open="summary" data-test="${t}" data-take="${esc(k.id)}">Summary</button></div></div>`;
-    }).join("");
-    return `<h3><span class="tag ${t}">${esc(testName(t))}</span> ${esc(P[t].long_name)}</h3>
-      <div class="actions">
-        <button class="primary" data-open="export" data-test="${t}">Joint-angle files</button>
-        <button data-open="index" data-test="${t}">Takes and scores (CSV)</button>
-        <button data-open="tracking" data-test="${t}">Tracking check</button>
-        <button data-open="folder" data-test="${t}">Test folder</button>
-      </div><div style="margin-top:10px">${rows}</div>`;
-  }).join("") + `<p class="hint">The export folder has one joint-angle file per take, all_takes_angles.csv with every take in one table, and takes_index.csv with each take's scores. A viewer opens in the browser: drag to turn the 3D skeleton, space bar to play.</p>`;
-}
+// ------------------------------------------------------------------ the page as a whole
+const capSteps = () => S.steps.filter((s) => s.phase !== "after");
+const afterSteps = () => S.steps.filter((s) => s.phase === "after" && s.id !== "results");
+const stepById = (id) => S.steps.find((s) => s.id === id);
 
-// ------------------------------------------------------------------ drawing the page
 function render() {
   if (!S) return;
   $("practice").hidden = !S.app.simulate;
+  $("app-name").textContent = APP_NAME;
+  $("app-long").textContent = APP_LONG;
   const have = !!S.session;
-  $("start").hidden = have; $("work").hidden = !have; $("btn-switch").hidden = !have; $("btn-details").hidden = !have;
-  if (!have) { renderStart(); setHTML($("session-chip"), ""); document.title = "Mocap session"; return; }
+  $("start").hidden = have; $("modes").hidden = !have; $("btn-switch").hidden = !have; $("btn-details").hidden = !have;
+  $("btn-keys").hidden = !have;
+  if (!have) {
+    $("capture").hidden = true; $("process").hidden = true;
+    renderStart(); setHTML($("session-chip"), ""); document.title = APP_NAME; return;
+  }
+  chooseMode();
+  $("capture").hidden = mode !== "capture";
+  $("process").hidden = mode !== "process";
+  renderChip();
+  recClock = S.take ? { start: Date.now() - S.take.elapsed * 1000 } : null;
+  if (mode === "capture") renderCapture(); else renderProcess();
+  tick();
+}
+
+function chooseMode() {
+  const job = S.job;
+  if (S.take) mode = "capture";
+  else if (job && job.running) {
+    const st = stepById(job.step);
+    mode = st && st.phase === "after" ? "process" : "capture";
+  } else if (!mode) mode = "capture";
+  document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  const done = (list) => list.filter((s) => s.status !== "todo").length;
+  const c = capSteps(), a = afterSteps();
+  const btns = document.querySelectorAll("[data-mode]");
+  btns[0].innerHTML = `Capture <span class="count">${done(c)}/${c.length}</span>`;
+  btns[1].innerHTML = `Process &amp; Playback <span class="count">${done(a)}/${a.length}</span>`;
+}
+
+function renderChip() {
   const s = S.session, pt = s.patient || {};
   const bits = [pt.age != null ? `${pt.age}` : "", pt.sex ? pt.sex[0].toUpperCase() : "", pt.condition || "",
     pt.affected_side && pt.affected_side !== "neither" ? `${pt.affected_side} side affected` : ""].filter(Boolean);
   setHTML($("session-chip"), `<b>${esc(s.study_id)}</b>${S.name ? ` · ${esc(S.name)}` : ""} · visit ${s.visit} · ${esc(s.date)}
     ${bits.length ? ` · ${esc(bits.join(" · "))}` : ""} ${s.tests.map((t) => `<span class="tag ${t}">${esc(testName(t))}</span>`).join(" ")}`);
-  const job = S.job;
-  if (selected !== "details" && (!selected || !S.steps.find((x) => x.id === selected))) {
-    selected = (S.steps.find((x) => x.status === "todo" && !x.blocked) || S.steps[0]).id;
-  }
-  if (job && job.running) selected = job.step;
-  if (S.take) selected = `record-${S.take.test}`;
-  recClock = S.take ? { start: Date.now() - S.take.elapsed * 1000 } : null;
-  renderSteps();
-  renderPanel();
-  renderLive();
-  tick();
-  setHTML($("footer"), `<button class="ghost" data-open="recordings">Recordings folder</button>
-    <button class="ghost" data-open="log">Session log</button> · code ${esc(s.code_version)} · data in ${esc(S.app.work_dir)}`);
 }
 
+// ------------------------------------------------------------------ start screen
 function renderStart() {
   const el = $("start");
   if (el.dataset.drawn !== "1") {
     el.dataset.drawn = "1";
     el.innerHTML = `
+    <div class="hero"><img src="/static/icon.svg" alt="" width="46" height="46"><div><h1>${esc(APP_NAME)}</h1>
+      <p>${esc(APP_LONG)} · markerless motion capture for the FMA-UE and ARAT at the Abilities Research Center</p></div></div>
     <div class="card">
       <h2>Start a session</h2>
       <fieldset><legend>Participant</legend>
@@ -235,7 +244,7 @@ function renderStart() {
       study_id: $("f-id").value, visit: $("f-visit").value, operator: $("f-op").value, name: $("f-name").value,
       patient: { age: $("f-age").value, sex: $("f-sex").value, condition: $("f-cond").value, affected_side: $("f-side").value },
       tests: [...document.querySelectorAll("input[name=f-test]:checked")].map((x) => x.value),
-    }).then(() => { selected = null; });
+    }).then(() => { selected = null; procSel = null; mode = "capture"; });
   }
   setHTML($("recent"), S.recent.length ? S.recent.map((r) => `
     <div class="recent-item"><div><b>${esc(r.study_id)}</b> · visit ${r.visit} · ${esc(r.date)} · ${r.tests.map((t) => `<span class="tag ${t}">${esc(testName(t))}</span>`).join(" ")}
@@ -243,103 +252,522 @@ function renderStart() {
     <button data-resume="${esc(r.key)}">Open</button></div>`).join("") : `<p class="hint">No sessions yet.</p>`);
 }
 
-function renderSteps() {
+// ------------------------------------------------------------------ capture: the session flow (left)
+function renderCapture() {
   const job = S.job;
-  const busy = (job && job.running) || !!S.take;
+  const caps = capSteps();
+  if (job && job.running && caps.find((x) => x.id === job.step)) selected = job.step;
+  if (S.take) selected = `record-${S.take.test}`;
+  if (!selected || !caps.find((x) => x.id === selected)) {
+    selected = (caps.find((x) => x.status === "todo" && !x.blocked) || caps.find((x) => x.test) || caps[0]).id;
+  }
+  renderFlow(caps);
+  renderCams();
+  renderOverlays();
+  renderGrid();
+  renderRecBar();
+  renderCtx();
+}
+
+function stepRow(st, n, list) {
+  const job = S.job;
+  const running = (job && job.running && job.step === st.id) || (S.take && st.test === S.take.test);
+  const status = running ? "running" : st.status;
+  const tag = st.test ? ` <span class="tag ${st.test}">${esc(testName(st.test))}</span>` : "";
+  let button = "";
+  if (!st.test && st.id !== "results") {
+    const label = st.id === "regions" ? (st.status === "todo" ? "Draw" : "Redraw") : st.status === "todo" ? "Start" : "Again";
+    const attr = st.id === "regions" ? `data-boxes` : `data-run="${st.id}"`;
+    button = `<button class="small ${st.status === "todo" && !st.blocked ? "primary" : ""}" ${attr} ${busy() || st.blocked ? "disabled" : ""}>${label}</button>`;
+  }
+  const sel = list === "flow" ? selected === st.id : procSel && procSel.kind === "step" && procSel.id === st.id;
+  const sum = st.test ? testLine(st.test) : st.summary;
+  return `<div class="step ${status} ${sel ? "selected" : ""}" data-select="${st.id}">
+    <div class="dot">${status === "ok" ? "✓" : status === "problem" ? "!" : status === "check" ? "?" : n}</div>
+    <div><div class="title">${esc(st.title.replace(/^Record the .*/, "Record"))}${tag}</div>
+      ${sum ? `<div class="sum">${esc(sum)}</div>` : ""}
+      ${st.blocked && st.status === "todo" ? `<div class="blocked">${esc(st.blocked)}</div>` : ""}</div>
+    <div>${running ? `<span class="pill ${S.take && st.test ? "rec" : "running"}">${S.take && st.test ? "REC" : "…"}</span>` : button}</div></div>`;
+}
+
+function testLine(test) {
+  const arm = armOf(test);
+  if (!arm) return "";
+  const recs = takesOf(test, arm).filter((k) => k.folder && k.status === "kept");
+  const main = totalsOf(test, arm).find((t) => t.name === P[test].main_total);
+  return `${arm} arm · ${plural(recs.length, "take")}${main ? ` · ${main.name} ${main.score}/${main.max}` : ""}`;
+}
+
+function renderFlow(caps) {
   let html = "", phase = "", n = 0;
-  for (const st of S.steps) {
+  for (const st of caps) {
     n++;
     if (st.phase !== phase) { phase = st.phase; html += `<div class="phase">${PHASES[phase]}</div>`; }
-    if (st.id === "calib-end") {                       // optional tests not in this session
+    if (st.id === "calib-end") {
       for (const t of Object.keys(P).filter((k) => !S.session.tests.includes(k))) {
-        html += `<div class="add-test"><button class="ghost small" data-add-test="${t}" ${busy ? "disabled" : ""}>+ Add the ${esc(testName(t))}</button>
+        html += `<div class="add-test"><button class="ghost small" data-add-test="${t}" ${busy() ? "disabled" : ""}>+ Add the ${esc(testName(t))}</button>
           <span class="hint">optional</span></div>`;
       }
     }
-    const running = (job && job.running && job.step === st.id) || (S.take && st.test === S.take.test);
-    const status = running ? "running" : st.status;
-    const pillText = st.id === "results" && !st.blocked ? "Ready"
-      : st.test && running ? "Recording"
-      : st.test && st.status === "ok" ? "Recorded"
-      : (STATUS_TEXT[status] || status);
-    const tag = st.test ? `<span class="tag ${st.test}">${esc(testName(st.test))}</span>` : "";
-    let button = "";
-    if (st.id !== "results" && !st.test) {
-      const label = st.status === "todo" ? "Start" : "Run again";
-      button = `<button class="small ${st.status === "todo" && !st.blocked ? "primary" : ""}" data-run="${st.id}" ${busy || st.blocked ? "disabled" : ""}>${label}</button>`;
-    }
-    let extra = "";
-    if (st.id === "calib-start" && S.session.recordings["calib-start"]) {
-      extra = `<div class="floor">Board flat at <input id="floor" type="number" step="0.5" min="1" value="${S.session.floor_seconds}"> s</div>`;
-    }
-    html += `<div class="step ${status} ${selected === st.id ? "selected" : ""}" data-select="${st.id}">
-      <div class="num">${status === "ok" ? "✓" : status === "problem" ? "!" : n}</div>
-      <div><div class="step-title">${esc(st.title)}${tag}</div>
-        ${st.summary && !(st.test && selected === st.id) ? `<div class="step-sum">${esc(st.summary)}</div>` : ""}
-        ${st.blocked && st.status === "todo" ? `<div class="step-blocked">${esc(st.blocked)}</div>` : ""}${extra}</div>
-      <div class="step-side"><span class="pill ${status}">${pillText}</span>${button}</div></div>`;
-    if (st.test && selected === st.id) html += taskListHTML(st.test);
+    html += stepRow(st, n, "flow");
   }
-  if (document.activeElement && document.activeElement.id === "floor") return;   // don't disturb typing
-  setHTML($("steps"), html);
+  setHTML($("flow"), html);
 }
 
-function taskListHTML(test) {
-  const arm = armOf(test);
-  const cur = pickTask(test).id;
-  let html = `<div class="tasks">`, section = "";
-  for (const t of tasksOf(test)) {
-    if (t.section !== section) { section = t.section; html += `<div class="section-name">${esc(section)}</div>`; }
-    const ts = arm ? taskState(test, arm, t) : null;
-    let dot = "", txt = "";
-    if (ts) {
-      dot = ts.recording ? "rec" : ts.done ? "scored" : (ts.recorded.length || ts.scored.length) ? "taken" : "";
-      const parts = [];
-      if (ts.recorded.length) parts.push(`${ts.recorded.length} take${ts.recorded.length > 1 ? "s" : ""}`);
-      if (ts.scored.length) parts.push(`${ts.sum}/${ts.max}`);
-      txt = parts.join(" · ");
-    }
-    html += `<button class="task-row ${t.id === cur ? "current" : ""}" data-task="${t.id}" data-test="${test}">
-      <span class="dot ${dot}"></span><span>${esc(t.name)}</span><span class="t">${txt}</span></button>`;
-  }
-  return html + `</div>`;
+// ------------------------------------------------------------------ capture: the cameras panel
+function camHealth(c) {
+  if (!c.fps || (c.age_ms != null && c.age_ms > 600)) return "problem";
+  if (c.fps < 0.9 * (c.nominal_fps || 30) || c.dropped_3s > 3) return "check";
+  return "ok";
 }
 
-function renderPanel() {
-  const job = S.job;
-  let html;
-  if (selected === "details") html = detailsHTML();
-  else {
-    const st = S.steps.find((x) => x.id === selected);
-    if (job && (job.running || job.step === selected) && !st.test) html = jobHTML(job);
-    else if (st.test) html = recorderHTML(st.test);
-    else html = `<div class="card instructions"><h2>${esc(st.title)}</h2>
-      ${instructions(st)}${st.status !== "todo" ? previousResult(st) : ""}
-      ${st.id !== "results" ? `<div class="actions"><button class="primary big" data-run="${st.id}" ${st.blocked || S.take ? "disabled" : ""}>${st.status === "todo" ? "Start" : "Run again"}</button></div>` : ""}
-      ${st.blocked ? `<p class="hint">${esc(st.blocked)}</p>` : ""}</div>`;
+function exposureText(c) {
+  const col = c.color;
+  if (!col) return "can't read it";
+  const v = col.exposure_us != null ? `${col.exposure_us} µs` : col.exposure != null ? `${col.exposure}` : "?";
+  return col.auto_exposure ? `automatic (now ${v})` : `fixed at ${v}`;
+}
+
+function renderCams() {
+  const c = S.cameras;
+  const on = c.state === "on";
+  const pill = { off: ["", "Off"], starting: ["running", "Starting"], on: ["ok", `On · ${c.cameras.length}`],
+    stopping: ["running", "Stopping"], failed: ["problem", "Didn't start"] }[c.state] || ["", c.state];
+  setHTML($("cams-pill"), `<span class="pill ${pill[0]}">${pill[1]}</span>`);
+  if (!on) {
+    const btn = c.state === "starting" || c.state === "stopping" ? ""
+      : `<button class="primary" data-cameras-on ${S.job && S.job.running ? "disabled" : ""}>Turn on the cameras</button>`;
+    setHTML($("cams"), `<div class="cam-head"><span class="grow hint">${c.state === "starting" ? "Starting the cameras…" : "The cameras are off. They also turn on by themselves for aiming, calibration and recording."}</span></div>
+      ${btn}${c.state === "failed" && c.error ? `<pre class="output" style="margin-top:8px;color:#ff9a94">${esc(c.error)}</pre>
+      <div class="hint">Check each camera's power and USB cable, close Orbbec Viewer and Azure Kinect Viewer, and turn them on again. Still stuck: run "Check the cameras".</div>` : ""}`);
+    return;
   }
-  const focus = document.activeElement && document.activeElement.closest("#panel input, #panel select");
+  const sy = c.sync || {};
+  let sync = "";
+  if (sy.mode === "hardware") {
+    const good = sy.spread_ms != null && sy.spread_ms < 3;
+    sync = `<div class="sync ${good ? "ok" : "check"}"><span class="big">${good ? "✓" : "!"}</span><span class="big">Hardware sync${sy.trigger ? " (trigger box)" : ""}</span>
+      <span></span><span>Frames arrive within <b class="num">${sy.spread_ms} ms</b> of each other${good ? "" : ": check the sync cables"}.</span></div>`;
+  } else if (c.cameras.length > 1) {
+    sync = `<div class="sync"><span class="big">≈</span><span class="big">Software sync</span>
+      <span></span><span>Frames up to <b class="num">${sy.spread_ms ?? "?"} ms</b> apart now (a frame is ${sy.period_ms} ms). Processing matches them by their time stamps.</span></div>`;
+  }
+  const kinds = [...new Set(c.cameras.map((x) => x.kind))];
+  const rows = c.cameras.map((x) => {
+    const h = camHealth(x);
+    const unit = x.kind === "kinect" ? "µs" : x.kind === "simulated" ? "pretend units" : "camera units";
+    const val = x.color ? (x.color.exposure_us ?? x.color.exposure ?? "") : "";
+    return `<div class="cam-row ${openCams.has(x.label) ? "open" : ""}" data-cam="${x.label}">
+      <div class="top" data-cam-toggle="${x.label}"><span class="led ${h}"></span>
+        <span><span class="name">${esc(x.label)}</span> <span class="model">${esc(x.model)}</span></span>
+        <span class="rate num">${x.fps ? x.fps.toFixed(1) : "0"} fps</span><span class="chev">›</span></div>
+      <div class="more"><div class="kv">
+        <span>Picture</span><span>${x.width}×${x.height} at ${x.nominal_fps} fps</span>
+        <span>Serial</span><span>${esc(x.serial)}</span>
+        <span>Connection</span><span>${esc(x.connection || "?")}${x.sync_mode && x.sync_mode !== "STANDALONE" ? ` · sync ${esc(x.sync_mode.toLowerCase())}` : ""}</span>
+        <span>Newest frame</span><span class="num">${x.age_ms != null ? `${Math.round(x.age_ms)} ms ago` : "none"}</span>
+        <span>Timing</span><span class="num">${x.offset_ms != null ? `${x.offset_ms > 0 ? "+" : ""}${x.offset_ms} ms from ${esc(c.cameras[0].label)}` : "?"}</span>
+        <span>Dropped</span><span class="num">${x.dropped_3s} in the last 3 s</span>
+        <span>Exposure</span><span>${esc(exposureText(x))}</span></div>
+        <div class="exp-row"><input type="number" min="1" id="exp-${x.label}" value="${esc(val)}" aria-label="Exposure for ${esc(x.label)}">
+          <span class="hint">${unit}</span><button class="small" data-exp-set="${x.kind}" data-exp-cam="${x.label}" ${S.take ? "disabled" : ""}>Fix</button></div>
+        ${kinds.length > 1 || c.cameras.filter((y) => y.kind === x.kind).length > 1 ? `<div class="hint">Applies to every ${esc(x.kind === "orbbec" ? "Femto" : x.kind)} camera.</div>` : ""}
+      </div></div>`;
+  }).join("");
+  const anyAuto = c.cameras.some((x) => x.color && x.color.auto_exposure);
+  const exp = `<div class="exposure-all">
+      <button class="small primary" data-exposure="lock" ${S.take ? "disabled" : ""} title="Each camera picks its exposure for the room for a moment, then keeps it fixed (saved for next time)">Auto-set exposure for this room</button>
+      ${anyAuto ? "" : `<button class="small" data-exposure="auto" ${S.take ? "disabled" : ""}>Back to automatic</button>`}</div>
+    <div class="hint" style="margin-bottom:8px">${anyAuto ? "Automatic exposure is on: fast hands can blur and the cameras drift apart. Fix it once the room's lights are as they'll be." : "Exposure is fixed: the same every take."}</div>`;
+  const foot = c.free_minutes != null ? `<div class="hint">Space for about ${c.free_minutes} min of recording.${c.free_minutes < 20 ? " <b>Free some space up.</b>" : ""}</div>` : "";
+  const focus = document.activeElement && document.activeElement.closest("#cams input");
   if (focus) return;                                   // don't redraw under someone typing
-  setHTML($("panel"), html);
-  const out = document.querySelector("#panel pre.output");
+  setHTML($("cams"), `<div class="cam-head"><span class="grow"></span><button class="small" data-cameras-off ${S.take ? "disabled" : ""}>Turn off</button></div>
+    ${sync}${exp}${rows}${foot}`);
+}
+
+// ------------------------------------------------------------------ capture: live tracking panel
+function trackerOpts() { return (S && S.live && S.live.opts) || {}; }
+
+function renderOverlays() {
+  const L = S.live || {}, o = L.opts || {};
+  const st = L.state;
+  const rate = L.stats && L.stats.rate ? Object.values(L.stats.rate) : [];
+  const avg = rate.length ? (rate.reduce((a, b) => a + b, 0) / rate.length).toFixed(1) : null;
+  const pill = st === "on" ? ["ok", `On${avg ? ` · ${avg}/s` : ""}`] : st === "starting" ? ["running", "Starting"]
+    : st === "failed" ? ["problem", "Stopped"] : ["", "Off"];
+  setHTML($("live-pill"), `<span class="pill ${pill[0]}">${pill[1]}</span>`);
+  const model = S.app.simulate ? `<span>Practice skeleton</span>`
+    : `<select id="ov-model" aria-label="Skeleton model"><option value="holistic" ${o.model === "holistic" ? "selected" : ""}>Body + hands</option>
+       <option value="pose" ${o.model === "pose" ? "selected" : ""}>Body only (faster)</option></select>`;
+  const rates = [3, 5, 8].map((r) => `<option value="${r}" ${Number(o.rate) === r ? "selected" : ""}>${r}/s</option>`).join("");
+  const sw = (id, on, title, sub, dis) => `<label class="toggle"><span class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""} ${dis ? "disabled" : ""}><span></span></span>
+    <span class="what">${title}<small>${sub}</small></span></label>`;
+  const ms = L.stats && L.stats.ms ? `${L.stats.ms} ms per picture` : "";
+  const html = `
+    ${sw("ov-skeleton", o.skeleton, "Skeleton", "MediaPipe on the live pictures, a few times a second")}
+    <div class="opts-row">${model}<select id="ov-rate" aria-label="Pictures per second">${rates}</select><span>${esc(ms)}</span></div>
+    <div class="legend"><span><i style="background:${SIDE_COLOR.r}"></i>right</span><span><i style="background:${SIDE_COLOR.l}"></i>left</span>
+      <span><i style="background:${SIDE_COLOR.rh}"></i>R hand</span><span><i style="background:${SIDE_COLOR.lh}"></i>L hand</span></div>
+    ${sw("ov-board", o.board, "Calibration board", L.forced_board ? "On while a calibration records" : "Found by itself: green when held still", L.forced_board)}
+    ${sw("ov-grid", showGrid, "Centre lines", "For aiming the cameras")}
+    ${L.error ? `<div class="hint" style="color:var(--bad);margin-top:6px">${esc(L.error)}</div>` : ""}
+    ${!camsOn() && (o.skeleton || o.board) ? `<div class="hint" style="margin-top:6px">Starts when the cameras are on.</div>` : ""}`;
+  const focus = document.activeElement && document.activeElement.closest("#overlays select");
+  if (!focus) setHTML($("overlays"), html);
+}
+
+// ------------------------------------------------------------------ capture: the camera grid
+const tiles = {};        // label -> {el, img, canvas, badges}
+
+function renderGrid() {
+  const c = S.cameras;
+  const grid = $("grid");
+  const labels = camsOn() ? c.cameras.map((x) => x.label) : [];
+  if (grid.dataset.labels !== labels.join(",")) {
+    grid.dataset.labels = labels.join(",");
+    for (const k of Object.keys(tiles)) delete tiles[k];
+    if (labels.length) {
+      grid.innerHTML = labels.map((l) => `<figure class="tile ${bigTile === l ? "big" : ""}" data-tile="${l}">
+          <img id="img-${l}" alt="Live picture from ${l}"><canvas></canvas>
+          <figcaption class="cap"><span class="l">${l}</span><span class="m" id="cap-${l}"></span><span class="grow"></span><span class="fps" id="fps-${l}"></span></figcaption>
+          <div class="badges" id="badges-${l}"></div></figure>`).join("");
+      labels.forEach((l) => {
+        const el = grid.querySelector(`[data-tile="${l}"]`);
+        tiles[l] = { el, img: el.querySelector("img"), canvas: el.querySelector("canvas") };
+        startPump(l);
+      });
+    } else {
+      grid.innerHTML = "";
+    }
+    for (const k of Object.keys(lastHTML)) if (k.startsWith("badges-")) delete lastHTML[k];
+  }
+  if (!labels.length) {
+    const msg = `<div class="live-off"><span class="bigicon">◎</span>${c.state === "starting" ? "Starting the cameras…" : "The cameras are off."}
+      ${c.state === "off" || c.state === "failed" ? `<div class="hint" style="margin-top:6px">Turn them on in the Cameras panel, or start a step that needs them.</div>` : ""}</div>`;
+    if (grid.innerHTML !== msg) grid.innerHTML = msg;
+  }
+  grid.style.setProperty("--cols", labels.length <= 1 ? 1 : labels.length <= 4 ? 2 : 3);
+  grid.classList.toggle("has-big", !!bigTile && labels.includes(bigTile));
+  for (const [l, t] of Object.entries(tiles)) t.el.classList.toggle("big", bigTile === l);
+  grid.classList.toggle("recording", !!S.take || !!(S.job && S.job.running && S.job.recording));
+  for (const cam of c.cameras || []) {
+    const f = $(`fps-${cam.label}`), m = $(`cap-${cam.label}`);
+    if (f) {
+      const txt = cam.fps ? `${cam.fps.toFixed(0)} fps` : "no frames";
+      if (f.textContent !== txt) f.textContent = txt;
+      f.classList.toggle("bad", camHealth(cam) === "problem");
+    }
+    if (m) { const t = `${cam.model}`; if (m.textContent !== t) m.textContent = t; }
+  }
+  let foot = "";
+  if (c.state === "on" && c.take && c.take.backlog > 30) foot = `<pre>The disk is falling behind (${c.take.backlog} frames waiting).</pre>`;
+  else if (c.state === "on") foot = `<span>Click a picture to make it bigger.</span><span>Live pictures are small copies: the recordings are full size.</span>`;
+  setHTML($("stage-foot"), foot);
+}
+
+function startPump(label) {
+  if (startPump.on[label]) return;
+  startPump.on[label] = true;
+  let lastUrl = null;
+  const loop = async () => {
+    const t = tiles[label];
+    if (!t || !S || S.cameras.state !== "on") { startPump.on[label] = false; if (lastUrl) URL.revokeObjectURL(lastUrl); return; }
+    if (document.hidden || mode !== "capture") { setTimeout(loop, 500); return; }
+    const w = bigTile === label ? 1280 : 640;
+    try {
+      const r = await fetch(`/api/preview/${label}.jpg?token=${encodeURIComponent(TOKEN)}&w=${w}`, { cache: "no-store" });
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        t.img.src = url;
+        if (lastUrl) URL.revokeObjectURL(lastUrl);
+        lastUrl = url;
+        setTimeout(loop, 70);
+        return;
+      }
+    } catch (e) { /* try again shortly */ }
+    setTimeout(loop, 600);
+  };
+  loop();
+}
+startPump.on = {};
+
+// ------------------------------------------------------------------ drawing the live skeleton and board
+function contentRect(img, w, h) {
+  const iw = img.naturalWidth || 16, ih = img.naturalHeight || 9;
+  const s = Math.min(w / iw, h / ih);
+  return { x: (w - iw * s) / 2, y: (h - ih * s) / 2, w: iw * s, h: ih * s };
+}
+
+function hull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.reverse()) { while (up.length >= 2 && cross(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+function drawTile(label) {
+  const t = tiles[label];
+  if (!t) return;
+  const cv = t.canvas, dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (!w || !h) return;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const r = contentRect(t.img, w, h);
+  const X = (x) => r.x + x * r.w, Y = (y) => r.y + y * r.h;
+  if (showGrid) {
+    g.strokeStyle = "rgba(255,255,255,.28)"; g.lineWidth = 1; g.setLineDash([5, 5]);
+    for (const f of [1 / 3, 2 / 3]) { g.beginPath(); g.moveTo(X(f), Y(0)); g.lineTo(X(f), Y(1)); g.stroke(); g.beginPath(); g.moveTo(X(0), Y(f)); g.lineTo(X(1), Y(f)); g.stroke(); }
+    g.setLineDash([]); g.strokeStyle = "rgba(74,168,255,.7)";
+    g.beginPath(); g.moveTo(X(0.5) - 14, Y(0.5)); g.lineTo(X(0.5) + 14, Y(0.5)); g.moveTo(X(0.5), Y(0.5) - 14); g.lineTo(X(0.5), Y(0.5) + 14); g.stroke();
+  }
+  const o = trackerOpts();
+  if (cover && cover.cams[label] && calibSelected()) {
+    const cells = cover.cams[label].cells;
+    for (let i = 0; i < cells.length; i++) {
+      if (!cells[i]) continue;
+      const cx = i % 6, cy = Math.floor(i / 6);
+      g.fillStyle = `rgba(63,185,80,${Math.min(0.32, 0.06 + 0.04 * cells[i])})`;
+      g.fillRect(X(cx / 6), Y(cy / 4), r.w / 6, r.h / 4);
+    }
+  }
+  const d = LIVE[label];
+  if (!d) return;
+  if (o.board && d.board && d.board.found && d.board.corners.length) {
+    const col = d.board.still ? "63,185,80" : "227,179,65";
+    const hp = hull(d.board.corners);
+    g.fillStyle = `rgba(${col},.18)`; g.strokeStyle = `rgba(${col},.95)`; g.lineWidth = 2;
+    g.beginPath(); hp.forEach(([x, y], i) => (i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y)))); g.closePath(); g.fill(); g.stroke();
+    g.fillStyle = `rgb(${col})`;
+    for (const [x, y] of d.board.corners) { g.beginPath(); g.arc(X(x), Y(y), 2.2, 0, 7); g.fill(); }
+  }
+  if (o.skeleton && d.kp) {
+    const kp = d.kp;
+    const ok = (i) => kp[i] && kp[i] !== 0 && kp[i][2] >= 0.3;
+    g.lineCap = "round";
+    for (const [a, b, s] of BODY_LINKS) {
+      if (!ok(a) || !ok(b)) continue;
+      const leg = LEGS.has(`${a}-${b}`);
+      g.strokeStyle = SIDE_COLOR[s]; g.globalAlpha = leg ? 0.3 : 0.95; g.lineWidth = leg ? 2 : 3.2;
+      g.beginPath(); g.moveTo(X(kp[a][0]), Y(kp[a][1])); g.lineTo(X(kp[b][0]), Y(kp[b][1])); g.stroke();
+    }
+    for (const [first, s] of [[RH0, "rh"], [LH0, "lh"]]) {
+      g.strokeStyle = SIDE_COLOR[s]; g.globalAlpha = 0.85; g.lineWidth = 1.6;
+      for (const [a, b] of HAND_LINKS) {
+        const p = kp[first + a], q = kp[first + b];
+        if (!p || !q) continue;
+        g.beginPath(); g.moveTo(X(p[0]), Y(p[1])); g.lineTo(X(q[0]), Y(q[1])); g.stroke();
+      }
+    }
+    g.globalAlpha = 1;
+    for (let i = 0; i < 33; i++) {
+      if (!ok(i) || (i > 24)) continue;
+      g.fillStyle = "#fff"; g.beginPath(); g.arc(X(kp[i][0]), Y(kp[i][1]), 2.6, 0, 7); g.fill();
+    }
+  }
+}
+
+let lastDraw = 0;
+function frameLoop(ts) {
+  if (ts - lastDraw > 66 && S && S.session && mode === "capture" && !document.hidden) {
+    lastDraw = ts;
+    for (const l of Object.keys(tiles)) drawTile(l);
+  }
+  requestAnimationFrame(frameLoop);
+}
+requestAnimationFrame(frameLoop);
+
+// what the live tracking says per camera: badges on the pictures, the arm check, the calibration helper
+function armSeen(d, arm) {
+  if (!d || !d.kp) return null;
+  const kp = d.kp, ids = ARM_POINTS[arm];
+  const body = ids.filter((i) => kp[i] && kp[i] !== 0 && kp[i][2] >= 0.5).length;
+  const hand = kp[(arm === "right" ? RH0 : LH0)] ? 1 : 0;
+  return { body, hand, whole: body === 3 };
+}
+
+function calibSelected() {
+  return mode === "capture" && (selected === "calib-start" || selected === "calib-end");
+}
+
+function countCoverage() {
+  const job = S && S.job;
+  const recording = job && job.running && job.kind === "record" && job.recording && job.recording_folder;
+  if (!recording) return;
+  if (!cover || cover.key !== job.recording_folder) cover = { key: job.recording_folder, cams: {}, pairs: {}, last: {} };
+  const still = {};
+  for (const [cam, d] of Object.entries(LIVE)) {
+    const c = cover.cams[cam] || (cover.cams[cam] = { still: 0, seen: 0, cells: new Array(24).fill(0) });
+    if (!d.board || liveSeen[cam] === d.t) continue;
+    liveSeen[cam] = d.t;
+    if (!d.board.found) continue;
+    c.seen++;
+    if (!d.board.still || d.board.corners.length < 6) continue;
+    c.still++;
+    still[cam] = d.t;
+    const xs = d.board.corners.map((p) => p[0]), ys = d.board.corners.map((p) => p[1]);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs) * 6)), x1 = Math.min(5, Math.floor(Math.max(...xs) * 6));
+    const y0 = Math.max(0, Math.floor(Math.min(...ys) * 4)), y1 = Math.min(3, Math.floor(Math.max(...ys) * 4));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) c.cells[y * 6 + x] = Math.min(c.cells[y * 6 + x] + 1, 9);
+  }
+  // a shared view: two cameras saw the board still within 0.4 s of each other (counted once a second per pair)
+  const cams = Object.keys(LIVE).sort();
+  for (let i = 0; i < cams.length; i++) for (let j = i + 1; j < cams.length; j++) {
+    const a = cams[i], b = cams[j], ta = LIVE[a].board && LIVE[a].board.still ? LIVE[a].t : null, tb = LIVE[b].board && LIVE[b].board.still ? LIVE[b].t : null;
+    if (!(a in still) && !(b in still)) continue;
+    if (ta == null || tb == null || Math.abs(ta - tb) > 0.4) continue;
+    const k = `${a}|${b}`;
+    if (cover.last[k] && Math.max(ta, tb) - cover.last[k] < 1) continue;
+    cover.last[k] = Math.max(ta, tb);
+    cover.pairs[k] = (cover.pairs[k] || 0) + 1;
+  }
+}
+
+function renderBadges() {
+  const o = trackerOpts();
+  for (const l of Object.keys(tiles)) {
+    const d = LIVE[l];
+    const b = [];
+    if (o.skeleton) {
+      const seen = d && d.kp ? d.kp.slice(0, 33).filter((p) => p && p[2] >= 0.5).length : 0;
+      b.push(d && d.kp ? (seen >= 8 ? `<span class="badge ok">person</span>` : `<span class="badge warn">no one found</span>`) : "");
+    }
+    if (o.board && d && d.board) {
+      b.push(d.board.found ? `<span class="badge ${d.board.still ? "ok" : "warn"}">board ${d.board.still ? "still" : "moving"} · ${d.board.ids.length}</span>`
+        : d.board.markers ? `<span class="badge warn">${d.board.markers} markers</span>` : `<span class="badge">no board</span>`);
+    }
+    setHTML($(`badges-${l}`), b.join(""));
+  }
+  const iv = $("inview");
+  if (iv) setHTML(iv, inViewHTML(iv.dataset.test));
+  const ch = $("coach");
+  if (ch) setHTML(ch, coachHTML());
+}
+
+async function liveLoop() {
+  let wait = 400;
+  try {
+    const want = S && S.session && camsOn() && S.live && (S.live.state === "on" || S.live.state === "starting") && mode === "capture" && !document.hidden;
+    if (want) {
+      const r = await fetch(`/api/live?token=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+      if (r.ok) {
+        const j = await r.json();
+        LIVE = j.cams || {};
+        if (S) S.live = j.tracker;
+        countCoverage();
+        renderBadges();
+      }
+      wait = 120;
+    } else if (Object.keys(LIVE).length) {
+      LIVE = {};
+      renderBadges();
+    }
+  } catch (e) { /* try again */ }
+  setTimeout(liveLoop, wait);
+}
+
+// ------------------------------------------------------------------ capture: the bar above the pictures
+function renderRecBar() {
+  const bar = $("rec-bar");
+  const job = S.job;
+  let html, rec = false;
+  if (S.take) {
+    rec = true;
+    const task = taskById(S.take.test, S.take.task);
+    html = `<span class="rec-dot"></span><span class="clock" id="bar-clock">0:00</span>
+      <span class="what"><span class="tag ${S.take.test}">${esc(testName(S.take.test))}</span> <b>${esc(task ? task.name : S.take.task)}</b>
+      <small>· ${S.take.id[0] === "R" ? "right" : "left"} arm · take ${esc(S.take.id.split("_t").pop())}</small></span>
+      <button class="stop-btn" data-take-stop>Stop <kbd>Space</kbd></button>`;
+  } else if (job && job.running && job.kind === "record") {
+    rec = !!job.recording;
+    html = `<span class="rec-dot"></span><span class="clock">${job.recording_elapsed != null ? mmss(job.recording_elapsed) : "…"}</span>
+      <span class="what"><b>${esc(job.title)}</b> <small>· ${mmss(S.app.calibration_seconds)} in all</small></span>
+      <button data-stop>Stop early</button>`;
+  } else if (job && job.running && job.kind === "aim") {
+    html = `<span class="rec-dot"></span><span class="what"><b>Aiming the cameras</b> <small>· nothing is recorded</small></span>
+      <button class="primary" data-stop>Done aiming</button>`;
+  } else if (job && job.running) {
+    html = `<span class="rec-dot"></span><span class="what"><b>${esc(job.title)}</b> <small>· ${esc(job.label)}</small></span>`;
+  } else {
+    const st = stepById(selected);
+    if (st && st.test && armOf(st.test) && camsOn()) {
+      const task = pickTask(st.test);
+      const n = takesOf(st.test, armOf(st.test), task.id).filter((k) => k.folder).length + 1;
+      html = `<span class="rec-dot"></span><span class="what">Ready · <b>${esc(task.name)}</b> <small>· ${armOf(st.test)} arm · take ${n}</small></span>
+        <button class="rec-btn" data-take-start="${task.id}" data-test="${st.test}" ${busy() ? "disabled" : ""}>Record <kbd>Space</kbd></button>`;
+    } else if (camsOn()) {
+      html = `<span class="rec-dot"></span><span class="what">Live · <small>nothing is recording</small></span>`;
+    } else {
+      html = `<span class="rec-dot"></span><span class="what"><small>The cameras are off.</small></span>
+        <button class="small" data-cameras-on ${S.job && S.job.running ? "disabled" : ""}>Turn on</button>`;
+    }
+  }
+  bar.classList.toggle("rec", rec);
+  setHTML(bar, html);
+}
+
+// ------------------------------------------------------------------ capture: the right-hand panel
+function renderCtx() {
+  const job = S.job;
+  const st = stepById(selected);
+  let html;
+  if (st.test) html = recorderHTML(st.test);
+  else if (job && job.step === selected) html = jobHTML(job);
+  else html = stepCard(st);
+  const focus = document.activeElement && document.activeElement.closest("#ctx input, #ctx select");
+  if (focus) return;                                   // don't redraw under someone typing
+  if (setHTML($("ctx"), html)) { delete lastHTML.inview; delete lastHTML.coach; }
+  const out = document.querySelector("#ctx pre.output");
   if (out) out.scrollTop = out.scrollHeight;
 }
 
-function detailsHTML() {
-  const pt = S.session.patient || {};
-  const sel = (v, opts) => opts.map(([val, lab]) => `<option value="${val}" ${v === val ? "selected" : ""}>${lab}</option>`).join("");
-  return `<div class="card"><h2>Participant details</h2>
-    <div class="form-grid">
-      <div class="form-row wide"><label for="d-name">Name <span class="note">(optional)</span></label><input id="d-name" maxlength="80" value="${esc(S.name)}">
-        <div class="note">Kept only in participant_key.csv on this laptop.</div></div>
-      <div class="form-row"><label for="d-age">Age</label><input id="d-age" type="number" min="1" max="119" value="${pt.age ?? ""}" style="width:100px"></div>
-      <div class="form-row"><label for="d-sex">Sex</label><select id="d-sex">${sel(pt.sex || "", [["", "—"], ["female", "Female"], ["male", "Male"], ["other", "Other"]])}</select></div>
-      <div class="form-row"><label for="d-cond">Condition</label><input id="d-cond" list="conditions2" maxlength="80" value="${esc(pt.condition || "")}">
-        <datalist id="conditions2">${CONDITIONS.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></div>
-      <div class="form-row"><label for="d-side">Affected side</label><select id="d-side">${sel(pt.affected_side || "", [["", "—"], ["right", "Right"], ["left", "Left"], ["both", "Both"], ["neither", "Neither"]])}</select></div>
-    </div>
-    <div class="actions"><button class="primary" data-save-details>Save</button><button data-close-details>Back</button></div>
-    <p class="hint">Study ID ${esc(S.session.study_id)}, visit ${S.session.visit}. Age, sex, condition and side go into the test folders and the export; the name doesn't.</p></div>`;
+function instructions(step) {
+  const id = step.id;
+  const cal = S.app.calibration_seconds, flat = S.app.flat_at;
+  if (id === "cameras") return `
+    <ol><li>Plug in each camera's <b>power first</b>, then its USB cable straight into the laptop (the Kinect into the port marked "Kinect").</li>
+    <li>Close Orbbec Viewer and Azure Kinect Viewer if they're open.</li>
+    <li>Press <b>Start</b>. Every camera should be listed. The live pictures turn off while it checks.</li></ol>`;
+  if (id === "aim") return `
+    <ol><li>Press <b>Start</b>: the cameras' pictures appear in the middle. Nothing is recorded.</li>
+    <li>Turn on the <b>Skeleton</b> (Live tracking, left) and sit in the participant's chair: every camera should draw your shoulders, arms and hands, with room above a raised arm${hasTable() ? " and the whole table in view" : ""}.</li>
+    <li>Reach forward and out to the side as far as you can: the skeleton should stay on the arm. Click a picture to make it bigger.</li>
+    <li>Press <b>Auto-set exposure for this room</b> (Cameras panel) once the lights are as they'll be.</li>
+    <li>Lock the cameras and don't move them again until after the end calibration. Press <b>Done aiming</b>.</li></ol>`;
+  if (id === "calib-start" || id === "calib-end") return `
+    <ol><li>Have the ChArUco board ready and hold it up: the app finds it by itself and outlines it on the pictures.</li>
+    <li>Press <b>Start</b>: it records for ${cal} seconds (${mmss(cal)}).</li>
+    <li>Move the board <b>slowly</b> through the space where the hands will be: near and far, high and low, down to ${hasTable() ? "the table top" : "lap height"}, tilted up, down and sideways. <b>Hold it still for a second at each spot</b>: green means every camera that sees it can use that moment.</li>
+    <li>At ${flat - 2} seconds the app beeps: <b>lay the board flat ${flatPlace()}</b> where a camera can see it and leave it there until the end.</li></ol>
+    ${id === "calib-end" ? "<p class='hint'>The cameras must not have moved since the start calibration.</p>" : ""}`;
+  if (id === "calibrate") return `<p>Works out where every camera is from the calibration recordings. About 10-20 minutes; nothing to do. Leave the laptop plugged in.</p>
+    <p class="hint">The start calibration also sets ${hasTable() ? "the table" : "the surface the board lay on"} as the floor, using the second the board lay flat. The cameras turn off for this.</p>`;
+  if (id === "regions") return `<p>Draw a <b>generous box</b> around the participant in each camera: head to knees, both arms at full reach (forward, sideways and overhead)${hasTable() ? ", and the table where the hands work" : ""}. Every take uses the same boxes.</p>
+    <p class="hint">This stops MediaPipe from following the PT or anyone else in the picture.</p>`;
+  if (id === "process") return `<p>For every kept take: finds the body and hands in every camera with MediaPipe, combines the cameras into 3D, cleans it and works out the joint angles. Then writes one joint-angle file per take, named by task, and an index of every take with its scores.</p>
+    <p>About 1-1.5 hours per 10 minutes of takes. Leave the laptop plugged in and awake. If it stops, press <b>Start</b> again and it carries on with the takes not done yet.</p>`;
+  return "";
+}
+
+function floorHTML(id) {
+  if (id !== "calib-start" || !S.session.recordings["calib-start"]) return "";
+  return `<div class="board-card" style="margin-top:10px"><div class="row">The board lay flat from second <input id="floor" type="number" step="0.5" min="1" value="${S.session.floor_seconds}"> of the start calibration.</div>
+    <div class="hint">Change it if it was laid down earlier or later; calibration uses it to find the ${hasTable() ? "table" : "floor"}.</div></div>`;
+}
+
+function stepCard(st) {
+  const calib = st.id === "calib-start" || st.id === "calib-end";
+  return `<h2>${esc(st.title)}</h2>${instructions(st)}
+    ${calib ? `<div class="coach" id="coach">${coachHTML()}</div>` : ""}
+    ${st.status !== "todo" ? previousResult(st) : ""}${floorHTML(st.id)}
+    ${st.id !== "results" ? `<div class="actions"><button class="primary big" data-run="${st.id}" ${st.blocked || busy() ? "disabled" : ""}>${st.status === "todo" ? "Start" : "Run again"}</button></div>` : ""}
+    ${st.blocked ? `<p class="hint">${esc(st.blocked)}</p>` : ""}`;
 }
 
 function previousResult(st) {
@@ -347,28 +775,78 @@ function previousResult(st) {
     ${st.details && st.details.length ? `<ul>${st.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}</div>`;
 }
 
+// the calibration helper: which board, and how much each camera (and pair) has seen it still
+function coachHTML() {
+  const o = trackerOpts();
+  const L = S.live || {};
+  const b = L.board;
+  let board;
+  if (!o.board) {
+    board = `<div class="board-card"><div class="row"><span>Turn on the board finder to check the board before recording.</span>
+      <button class="small" data-board-on ${camsOn() ? "" : "disabled"}>Find the board</button></div>
+      ${camsOn() ? "" : `<div class="hint">The cameras are off.</div>`}</div>`;
+  } else if (!b) {
+    board = `<div class="board-card"><b>Looking for the board…</b><div class="hint">Hold it up where the cameras can see it, printed side toward them.</div></div>`;
+  } else if (b.ours) {
+    board = `<div class="board-card found"><div class="row"><b>✓ Our board</b><span class="hint">${b.squares_x}×${b.squares_y} squares · ${b.square_length_mm} mm · ${esc(b.dictionary)}</span></div></div>`;
+  } else {
+    const sb = S.session.board || {};
+    board = `<div class="board-card found"><div class="row"><b>A different board: ${b.squares_x}×${b.squares_y} squares</b><span class="hint">${esc(b.dictionary)}</span></div>
+      <div class="row" style="margin-top:6px">One square measures <input id="board-mm" type="number" min="5" max="500" step="0.5" value="${sb.square_length_mm || ""}"> mm
+      <button class="small primary" data-board-size>Save</button></div>
+      <div class="hint">Measure a square with a ruler: every 3D distance scales with it.${sb.square_length_mm ? "" : " Calibration waits for this."}</div>
+      <div class="row" style="margin-top:4px"><button class="small ghost" data-board-reset>Not this board? Look again</button></div></div>`;
+  }
+  if (!o.board) return board;
+  const cams = (S.cameras.cameras || []).map((c) => c.label);
+  const rows = cams.map((l) => {
+    const d = LIVE[l], c = cover && cover.cams[l];
+    const state = !d || !d.board ? ["none", "—"] : !d.board.found ? ["none", "not seen"] : d.board.still ? ["still", "still ✓"] : ["moving", "moving"];
+    const n = c ? c.still : 0;
+    return `<div class="cov"><b>${l}</b><div class="bar ${n >= STILL_VIEWS ? "ok" : ""}"><div style="width:${Math.min(100, (100 * n) / STILL_VIEWS)}%"></div></div>
+      <span class="state ${state[0]}">${state[1]}</span></div>`;
+  }).join("");
+  const pairs = [];
+  for (let i = 0; i < cams.length; i++) for (let j = i + 1; j < cams.length; j++) {
+    const n = (cover && cover.pairs[`${cams[i]}|${cams[j]}`]) || 0;
+    pairs.push(`<span class="${n >= PAIR_VIEWS ? "ok" : ""}">${cams[i]}–${cams[j]} ${n}</span>`);
+  }
+  const counting = S.job && S.job.running && S.job.kind === "record";
+  return `${board}<div>${rows}</div>
+    ${cams.length > 1 ? `<div class="hint" style="margin-top:2px">Still views seen by two cameras at once:</div><div class="pairs">${pairs.join("")}</div>` : ""}
+    <div class="hint">${counting ? `Aim for ${STILL_VIEWS} still views in every camera and ${PAIR_VIEWS} for every pair; the green squares on the pictures show where the board has been.`
+      : cover ? "Counts from the last calibration recording." : "The counts start when the recording starts."}</div>`;
+}
+
 // ------------------------------------------------------------------ the task recorder
 function recorderHTML(test) {
   const p = P[test], arm = armOf(test);
   const recording = S.take && S.take.test === test;
   const armBtn = (a, label) => `<button class="${arm === a ? "on" : ""}" data-arm="${a}" data-test="${test}" ${S.take ? "disabled" : ""}>${label}</button>`;
-  const head = `<div class="rec-top"><h2><span class="tag ${test}">${esc(p.name)}</span> ${esc(p.long_name)}</h2>
-    <span class="seg">${armBtn("right", "Right arm")} ${armBtn("left", "Left arm")}</span></div>`;
+  const head = `<div class="rec-top"><span class="tag ${test}">${esc(p.name)}</span><b>${esc(p.long_name)}</b><span class="grow"></span>
+    <span class="seg">${armBtn("right", "Right arm")}${armBtn("left", "Left arm")}</span></div>`;
   if (!arm) {
-    return `<div class="card">${head}<p class="cue">Pick the arm being tested to start.</p>
+    return `<div class="${test === "arat" ? "arat" : ""}">${head}<p class="cue">Pick the arm being tested to start.</p>
       <ul>${p.setup.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></div>`;
   }
   const totals = totalsOf(test, arm).filter((t) => t.scored || t.name === p.main_total).map((t) =>
-    `<span class="total ${test === "arat" ? "arat" : ""} ${t.name === p.main_total ? "main" : ""}" title="${t.scored} of ${t.of} items scored">${esc(t.name)} ${t.score}/${t.max}</span>`).join("");
+    `<span class="total ${t.name === p.main_total ? "main" : ""}" title="${t.scored} of ${t.of} items scored">${esc(t.name)} ${t.score}/${t.max}</span>`).join("");
   const task = pickTask(test);
   const tasks = tasksOf(test), idx = tasks.findIndex((t) => t.id === task.id);
   const ts = taskState(test, arm, task);
-  const camsOn = S.cameras.state === "on";
-  const busy = S.job && S.job.running;
+  let strip = "", section = "";
+  tasks.forEach((t, i) => {
+    if (t.section !== section) { section = t.section; strip += `<div class="sec">${esc(section)}</div>`; }
+    const s = taskState(test, arm, t);
+    const cls = s.recording ? "rec" : s.done ? "scored" : (s.recorded.length || s.scored.length) ? "taken" : "";
+    strip += `<button class="task-cell ${cls} ${t.id === task.id ? "current" : ""}" data-task="${t.id}" data-test="${test}"
+      title="${esc(t.name)}${s.recorded.length ? ` · ${plural(s.recorded.length, "take")}` : ""}${s.scored.length ? ` · ${s.sum}/${s.max}` : ""}">${i + 1}</button>`;
+  });
+  const busyJob = S.job && S.job.running;
   let controls;
   if (recording && S.take.task === task.id) {
     controls = `<button class="stop-btn" data-take-stop>Stop <span class="rec-timer"></span></button>
-      <span class="hint">Recording take ${esc(S.take.id.split("_t").pop())}. Score it now or after stopping.</span>`;
+      <span class="hint">Take ${esc(S.take.id.split("_t").pop())}. Score it now or after stopping.</span>`;
   } else if (recording) {
     const other = taskById(test, S.take.task);
     controls = `<button class="stop-btn" data-take-stop>Stop <span class="rec-timer"></span></button>
@@ -376,34 +854,54 @@ function recorderHTML(test) {
   } else {
     const n = ts.all.filter((k) => k.folder).length + 1;
     const label = n === 1 ? "Start recording" : `Record take ${n}`;
-    controls = camsOn
-      ? `<button class="rec-btn ${task.record ? "" : "quiet"}" data-take-start="${task.id}" data-test="${test}" ${busy ? "disabled" : ""}>${label}</button>
-         ${task.record ? "" : `<span class="hint">Optional: this one is usually scored without a recording.</span>`}`
-      : `<button class="primary big" data-cameras-on ${busy || S.cameras.state === "starting" ? "disabled" : ""}>${S.cameras.state === "starting" ? "Cameras starting…" : "Turn on the cameras"}</button>
-         <span class="hint">${task.record ? "Then press Start for each task." : "Or just score it below: no recording needed."}</span>`;
+    controls = camsOn()
+      ? `<button class="rec-btn ${task.record ? "" : "quiet"}" data-take-start="${task.id}" data-test="${test}" ${busyJob ? "disabled" : ""}>${label}</button>
+         ${task.record ? `<span class="hint"><kbd>Space</kbd></span>` : `<span class="hint">Optional: usually scored without a recording.</span>`}`
+      : `<button class="primary big" data-cameras-on ${busyJob || S.cameras.state === "starting" ? "disabled" : ""}>${S.cameras.state === "starting" ? "Cameras starting…" : "Turn on the cameras"}</button>
+         <span class="hint">${task.record ? "Then record each task." : "Or just score it below: no recording needed."}</span>`;
   }
   const chips = ts.all.map((k) => takeChip(test, arm, task, k)).join("");
   const target = scoreTarget(test, arm, task);
-  const scoreTitle = target ? (target.folder ? `Scores for take ${target.n}${target.status === "recording" ? " (recording)" : ""}` : "Scores without a recording")
-    : "Scores without a recording";
+  const scoreTitle = target && target.folder ? `Scores for take ${target.n}${target.status === "recording" ? " (recording)" : ""}` : "Scores without a recording";
   const scoreNote = target && target.status === "discarded" ? `<span class="hint">This take is discarded: its scores don't count.</span>`
-    : !target ? `<span class="hint">${task.record ? "No take yet. Record one to attach the scores to it, or score here without one." : ""}</span>` : "";
+    : !target ? `<span class="hint">${task.record ? "No take yet: record one to attach the scores, or score here without one." : ""}</span>` : "";
   const next = tasks[idx + 1], prev = tasks[idx - 1];
-  return `<div class="card ${test === "arat" ? "arat" : ""}">${head}<div class="totals">${totals}</div>
-    <div class="eyebrow">${esc(task.section)} · task ${idx + 1} of ${tasks.length}</div>
-    <div class="task-name">${esc(task.name)}</div>
-    <p class="how">${esc(task.how)}</p>
-    <div class="rec-controls">${controls}</div>
-    ${chips ? `<div class="takes">${chips}</div>` : ""}
+  return `<div class="${test === "arat" ? "arat" : ""}">${head}<div class="totals">${totals}</div>
+    <div class="strip" aria-label="Tasks">${strip}</div>
+    <div class="task-card">
+      <div class="eyebrow">${esc(task.section)} · task ${idx + 1} of ${tasks.length}</div>
+      <div class="task-name">${esc(task.name)}</div>
+      <p class="how">${esc(task.how)}</p>
+      <div class="rec-controls">${controls}</div>
+      ${task.record ? `<div class="inview" id="inview" data-test="${test}">${inViewHTML(test)}</div>` : ""}
+      ${chips ? `<div class="takes">${chips}</div>` : ""}
+    </div>
     <div class="score-head"><h3>${scoreTitle}</h3>${scoreNote}</div>
     ${scoreGrid(test, task, target)}
     <div class="nav-row">
-      ${prev ? `<button data-goto-task="${prev.id}" data-test="${test}">← ${esc(prev.name)}</button>` : ""}
+      ${prev ? `<button data-goto-task="${prev.id}" data-test="${test}">← ${esc(prev.name)}</button>` : "<span></span>"}
       ${next ? `<button class="primary" data-goto-task="${next.id}" data-test="${test}">Next: ${esc(next.name)} →</button>` : ""}
     </div>
-    <p class="hint">Each take keeps its own scores. The totals use each item's best kept take.
-      ${p.setup.length ? `<details><summary>Set-up for the ${esc(p.name)}</summary><ul>${p.setup.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : ""}</p>
+    <div class="keys-line"><span><kbd>Space</kbd> record / stop</span><span><kbd>←</kbd> <kbd>→</kbd> task</span><span><kbd>0</kbd>–<kbd>3</kbd> score</span><span><kbd>S</kbd> skeleton</span></div>
+    <p class="hint">Each take keeps its own scores. The totals use each item's best kept take.</p>
+    ${p.setup.length ? `<details><summary>Set-up for the ${esc(p.name)}</summary><ul>${p.setup.map((s) => `<li>${esc(s)}</li>`).join("")}</ul></details>` : ""}
   </div>`;
+}
+
+function inViewHTML(test) {
+  if (!test || !S.session) return "";
+  const arm = armOf(test);
+  if (!arm || !camsOn()) return "";
+  if (!trackerOpts().skeleton) return `<span>Is the ${arm} arm in every picture?</span><button class="small ghost" data-skeleton-on>Show the skeleton</button>`;
+  const cams = (S.cameras.cameras || []).map((c) => c.label);
+  const chips = cams.map((l) => {
+    const a = armSeen(LIVE[l], arm);
+    if (!a) return `<span class="badge">${l} …</span>`;
+    const cls = a.whole && (a.hand || trackerOpts().model === "pose") ? "ok" : a.body ? "warn" : "bad";
+    const txt = a.whole ? (a.hand ? "arm + hand" : "arm") : a.body ? "part of the arm" : "arm not seen";
+    return `<span class="badge ${cls}">${l} ${txt}</span>`;
+  }).join("");
+  return `<span>${arm[0].toUpperCase() + arm.slice(1)} arm:</span>${chips}`;
 }
 
 function takeChip(test, arm, task, k) {
@@ -412,7 +910,7 @@ function takeChip(test, arm, task, k) {
   const scored = task.items.filter((i) => k.scores[i.id] != null).length;
   if (!k.folder) {
     return `<span class="take ${sel}"><button data-pick-take="${esc(k.id)}" data-test="${test}" data-task="${task.id}">
-      <span class="st none"></span>Scored without a recording · ${scored}/${task.items.length}</button>
+      <span class="st none"></span>No recording · ${scored}/${task.items.length}</button>
       <button class="x" title="Remove these scores" data-discard="${esc(k.id)}" data-test="${test}" data-confirm="Remove the scores given without a recording?">✕</button></span>`;
   }
   if (k.status === "recording") {
@@ -427,56 +925,62 @@ function takeChip(test, arm, task, k) {
       : `<button class="x" data-discard="${esc(k.id)}" data-test="${test}" title="Leave this take out of processing and the totals (its files are kept)">Discard</button>`}</span>`;
 }
 
+function keyItem(task, target) {
+  // the item the number keys score: the first one without a score on this take
+  const scores = target ? target.scores : {};
+  return (task.items.find((i) => scores[i.id] == null) || task.items[task.items.length - 1]).id;
+}
+
 function scoreGrid(test, task, target) {
   const scores = target ? target.scores : {};
   const disabled = target && target.status === "discarded" ? "disabled" : "";
   const takeId = target ? target.id : "";
   const same = task.items.length > 1 && task.items.every((i) => JSON.stringify(i.options) === JSON.stringify(task.items[0].options));
   const short = (o) => o.text.length <= 18;
+  const keyed = keyItem(task, target);
   let html = "";
   if (same && task.items[0].options.every(short)) {
-    html += `<div class="scale-head"><span></span><div class="opts compact">${task.items[0].options.map((o) => `<span>${esc(o.text)}</span>`).join("")}</div></div>`;
+    html += `<div class="scale-head"><div class="opts compact">${task.items[0].options.map((o) => `<span>${esc(o.text)}</span>`).join("")}</div></div>`;
   }
   for (const it of task.items) {
     const compact = same && it.options.every(short);
     const opts = it.options.map((o) => `<button class="opt ${scores[it.id] === o.value ? "on" : ""}" ${disabled}
         data-score="${it.id}" data-value="${o.value}" data-test="${test}" data-take="${esc(takeId)}" data-task="${task.id}"
         title="${esc(o.text)}"><b>${o.value}</b>${compact ? "" : `<span>${esc(o.text)}</span>`}</button>`).join("");
-    const tall = !compact && it.options.some((o) => o.text.length > 18);
-    html += `<div class="score-row ${tall ? "tall" : ""}"><div class="iname">${esc(it.name)}</div>
+    html += `<div class="score-row"><div class="iname">${esc(it.name)}${it.id === keyed && !disabled ? ` <kbd>${it.options.map((o) => o.value).join("/")}</kbd>` : ""}</div>
       <div class="opts ${compact ? "compact" : ""}">${opts}</div></div>`;
   }
   return `<div class="score-grid">${html}</div>`;
 }
 
-// ------------------------------------------------------------------ the other steps while they run
+// ------------------------------------------------------------------ a step while it runs (both sides)
 function jobHTML(job) {
   let body = "";
   const kind = job.kind;
   if (job.running && kind === "aim") {
-    body = `<p class="cue">Aim the cameras using the live view on the right. Click a picture to make it bigger.</p>
-      <button class="primary big" data-stop>Done aiming</button>`;
+    body = `${instructions(stepById("aim")).replace(/<li>Press <b>Start<\/b>[^]*?<\/li>/, "")}
+      <div class="actions"><button class="primary big" data-stop>Done aiming</button></div>`;
   } else if (job.running && kind === "record") {
     body = calibrationHTML(job);
   } else if (job.running && kind === "process") {
     body = processHTML(job);
   } else if (job.running) {
     body = `<p class="cue">${esc(job.label)}…</p><div class="hint">Running for ${mmss(job.elapsed)}.</div>
-      <button data-stop>Stop</button>`;
+      <div class="actions"><button data-stop>Stop</button></div>`;
   } else {
     const next = nextStep(job.step);
-    const st = S.steps.find((x) => x.id === job.step);
-    const lines = job.step === "process" && st              // one line per take would be too long: the counts
-      ? [{ summary: st.summary, details: st.details }] : job.results;
+    const st = stepById(job.step);
+    const lines = job.step === "process" && st ? [{ summary: st.summary, details: st.details }] : job.results;
     body = `<div class="result ${job.status}"><b>${esc(STATUS_TEXT[job.status] || job.status)}</b>
       ${lines.map((r) => `<div>${esc(r.summary)}</div>${r.details.length ? `<ul>${r.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}`).join("")}</div>
       ${job.status === "problem" ? `<p>Fix what it says, then <button data-run="${job.step}">Run again</button></p>` : ""}
-      ${next ? `<div class="actions"><button class="primary big" data-select-step="${next.id}">Next: ${esc(next.title)}</button></div>` : ""}
-      ${job.step === "results" || job.step === "process" ? resultsHTML() : ""}`;
+      ${floorHTML(job.step)}
+      ${next ? `<div class="actions"><button class="primary big" data-select-step="${next.id}">Next: ${esc(next.title)}</button></div>` : ""}`;
   }
   const out = `<details ${showOutput ? "open" : ""} id="out-toggle"><summary>Show the program's output</summary>
     <pre class="output">${esc(job.lines.join("\n"))}</pre></details>`;
-  return `<div class="card"><h2>${esc(job.title)}</h2>${body}${out}</div>`;
+  const calib = (job.step === "calib-start" || job.step === "calib-end") && job.running;
+  return `<h2>${esc(job.title)}</h2>${body}${calib ? `<div class="coach" id="coach">${coachHTML()}</div>` : ""}${out}`;
 }
 
 function calibrationHTML(job) {
@@ -488,8 +992,8 @@ function calibrationHTML(job) {
   return `<div class="timer">${mmss(t)} <span class="hint">of ${mmss(cal)}</span></div>
     <div class="bar"><div style="width:${Math.min(100, (100 * t) / cal)}%"></div></div>
     ${flatNow ? `<div class="cue flat">Lay the board FLAT ${flatPlace()} now and leave it there.</div>`
-      : `<div class="cue">Move the board slowly: near and far, high and low, tilting it, printed side to the cameras.</div>`}
-    <button data-stop>Stop early</button>`;
+      : `<div class="cue">Move the board slowly, holding it still at each spot: near and far, high and low, tilted, printed side to the cameras.</div>`}
+    <div class="actions"><button data-stop>Stop early</button></div>`;
 }
 
 function processHTML(job) {
@@ -499,116 +1003,302 @@ function processHTML(job) {
     ${job.stage ? `<div class="hint">${esc(job.stage)}</div>` : ""}
     ${cams.map(([cam, v]) => `<div class="progress-row"><span>${esc(cam)}</span>
       <div class="bar"><div style="width:${(100 * v.done) / v.total}%"></div></div>
-      <span>${v.done}/${v.total}</span></div>`).join("")}
+      <span class="num">${v.done}/${v.total}</span></div>`).join("")}
     ${left != null ? `<p>About <b>${left} min</b> left for this take. Running ${mmss(job.elapsed)} so far.</p>` : `<p class="hint">Running ${mmss(job.elapsed)}.</p>`}
-    <button data-stop data-confirm="Stop processing? Run this step again later and it carries on with the takes not done yet.">Stop</button>`;
+    <div class="actions"><button data-stop data-confirm="Stop processing? Run this step again later and it carries on with the takes not done yet.">Stop</button></div>`;
 }
 
 function nextStep(after) {
   const i = S.steps.findIndex((x) => x.id === after);
-  return S.steps.slice(i + 1).find((x) => x.status === "todo" && !x.blocked) || null;
+  return S.steps.slice(i + 1).find((x) => x.status === "todo" && !x.blocked && x.id !== "results") || null;
 }
 
-// ------------------------------------------------------------------ the live view
-const pumps = {};        // camera label -> its picture loop
-let bigTile = null;
-
-function renderLive() {
-  const c = S.cameras, busy = S.job && S.job.running;
-  const on = c.state === "on";
-  const pill = { off: "Off", starting: "Starting…", on: `On · ${c.cameras.length} camera${c.cameras.length === 1 ? "" : "s"}`, stopping: "Stopping…", failed: "Didn't start" }[c.state] || c.state;
-  const pillCls = on ? "ok" : c.state === "failed" ? "problem" : c.state === "starting" ? "running" : "";
-  const btn = on || c.state === "starting"
-    ? `<button class="small" data-cameras-off ${S.take ? "disabled" : ""}>Turn off</button>`
-    : `<button class="small primary" data-cameras-on ${busy ? "disabled" : ""}>Turn on</button>`;
-  setHTML($("live-head"), `<h2>Live view</h2><span class="pill ${pillCls}">${esc(pill)}</span>${btn}`);
-  const tiles = $("tiles");
-  const labels = on ? c.cameras.map((x) => x.label) : [];
-  if (tiles.dataset.labels !== labels.join(",")) {
-    tiles.dataset.labels = labels.join(",");
-    tiles.innerHTML = labels.length ? labels.map((l) => `<figure class="tile ${bigTile === l ? "big" : ""}" data-tile="${l}">
-        <img id="img-${l}" alt="Live picture from ${l}"><figcaption id="cap-${l}">${l}</figcaption></figure>`).join("")
-      : `<div class="live-off">${c.state === "starting" ? "Starting the cameras…" : "The cameras are off."}
-         ${c.state === "off" || c.state === "failed" ? `<div class="hint">They turn on by themselves for aiming, calibration and recording.</div>` : ""}</div>`;
-    labels.forEach((l) => startPump(l));
-  } else if (!labels.length) {
-    const msg = `<div class="live-off">${c.state === "starting" ? "Starting the cameras…" : "The cameras are off."}
-         ${c.state === "off" || c.state === "failed" ? `<div class="hint">They turn on by themselves for aiming, calibration and recording.</div>` : ""}</div>`;
-    if (tiles.innerHTML !== msg) tiles.innerHTML = msg;
+// ------------------------------------------------------------------ process & playback
+function renderProcess() {
+  const job = S.job;
+  const afters = afterSteps();
+  if (job && job.running && afters.find((x) => x.id === job.step)) procSel = { kind: "step", id: job.step };
+  if (procSel && procSel.kind === "take" && !S.viewers.includes(`${procSel.test}|${procSel.take}`) && !takeById(procSel.test, procSel.take)) procSel = null;
+  if (!procSel) {
+    const todo = afters.find((x) => x.status === "todo" && !x.blocked);
+    if (todo) procSel = { kind: "step", id: todo.id };
+    else if (S.viewers.length) { const [t, k] = S.viewers[0].split("|"); procSel = { kind: "take", test: t, take: k }; }
+    else procSel = { kind: "step", id: afters[0].id };
   }
-  for (const cam of c.cameras || []) {
-    const cap = $(`cap-${cam.label}`);
-    if (cap) {
-      const txt = `${cam.label} · ${cam.fps ? cam.fps.toFixed(0) + " fps" : "no frames"}`;
-      if (cap.textContent !== txt) cap.textContent = txt;
-      cap.classList.toggle("bad", !cam.fps);
+  let html = "";
+  afters.forEach((st, i) => { html += stepRow(st, i + 1, "after"); });
+  setHTML($("after"), html);
+  renderTakeList();
+  renderFiles();
+  renderProcMain();
+}
+
+function takeById(test, id) { return takesOf(test).find((k) => k.id === id); }
+
+function renderTakeList() {
+  let html = "", n = 0, done = 0;
+  for (const test of S.session.tests) {
+    for (const arm of ["right", "left"]) {
+      const ks = takesOf(test, arm).filter((k) => k.folder && k.status === "kept");
+      if (!ks.length) continue;
+      html += `<div class="take-group"><span class="tag ${test}">${esc(testName(test))}</span>${arm} arm</div>`;
+      for (const k of ks) {
+        n++;
+        const has = S.viewers.includes(`${test}|${k.id}`);
+        if (has) done++;
+        const on = procSel && procSel.kind === "take" && procSel.test === test && procSel.take === k.id;
+        html += `<button class="take-item ${on ? "on" : ""}" data-view-test="${test}" data-view-take="${esc(k.id)}">
+          <span class="t">${esc(takeLabel(test, k))}</span><span class="s ${has ? "ok" : ""}">${k.duration_s != null ? mmss(k.duration_s) : ""} ${has ? "· ▶" : "· not processed"}</span></button>`;
+      }
     }
   }
-  tiles.classList.toggle("recording", !!S.take || !!(S.job && S.job.running && S.job.recording));
-  let foot = "";
-  if (c.state === "failed" && c.error) foot = `<pre>${esc(c.error)}</pre><div>Check the cameras' power and cables, close Orbbec Viewer and Azure Kinect Viewer, then turn them on again. Still stuck: run "Check the cameras".</div>`;
-  else if (on && c.free_minutes != null) foot = `Space for about ${c.free_minutes} min of recording.${c.free_minutes < 20 ? " <b>Free some space up.</b>" : ""}`;
-  setHTML($("live-foot"), foot);
+  setHTML($("take-list"), html || `<p class="hint" style="padding:0 8px">No takes recorded yet.</p>`);
+  setHTML($("takes-count"), n ? `${done}/${n} processed` : "");
 }
 
-function startPump(label) {
-  if (pumps[label]) return;
-  pumps[label] = true;
-  let lastUrl = null;
-  const loop = async () => {
-    const img = $(`img-${label}`);
-    if (!img || !S || S.cameras.state !== "on") { pumps[label] = false; if (lastUrl) URL.revokeObjectURL(lastUrl); return; }
-    if (document.hidden) { setTimeout(loop, 500); return; }
-    const w = bigTile === label ? 1280 : 640;
-    try {
-      const r = await fetch(`/api/preview/${label}.jpg?token=${encodeURIComponent(TOKEN)}&w=${w}`, { cache: "no-store" });
-      if (r.ok) {
-        const url = URL.createObjectURL(await r.blob());
-        img.src = url;
-        if (lastUrl) URL.revokeObjectURL(lastUrl);
-        lastUrl = url;
-        setTimeout(loop, 70);
-        return;
-      }
-    } catch (e) { /* try again shortly */ }
-    setTimeout(loop, 600);
-  };
-  loop();
+function renderFiles() {
+  const tests = S.session.tests.filter((t) => takesOf(t).length);
+  const per = tests.map((t) => `<div class="hint" style="width:100%"><span class="tag ${t}">${esc(testName(t))}</span></div>
+    <button class="small" data-open="export" data-test="${t}">Joint-angle files</button>
+    <button class="small" data-open="index" data-test="${t}">Takes and scores (CSV)</button>
+    <button class="small" data-open="tracking" data-test="${t}">Tracking check</button>
+    <button class="small" data-open="folder" data-test="${t}">Test folder</button>`).join("");
+  setHTML($("files"), `${per}<div class="hint" style="width:100%;margin-top:4px">This laptop</div>
+    <button class="small ghost" data-open="recordings">Recordings folder</button><button class="small ghost" data-open="log">Session log</button>
+    <div class="hint" style="width:100%">Code ${esc(S.session.code_version)} · data in ${esc(S.app.work_dir)}</div>`);
 }
 
-function tick() {                       // the recording timers, between polls
-  const banner = $("rec-banner");
+function renderProcMain() {
+  const job = S.job;
+  let head = "", body = "", flush = false;
+  if (procSel.kind === "take") {
+    const k = takeById(procSel.test, procSel.take);
+    const has = S.viewers.includes(`${procSel.test}|${procSel.take}`);
+    const base = `/take/${encodeURIComponent(TOKEN)}/${encodeURIComponent(procSel.test)}/${encodeURIComponent(procSel.take)}`;
+    const items = k ? (taskById(procSel.test, k.task) || { items: [] }).items : [];
+    const scores = k ? Object.entries(k.scores).map(([i, v]) => `${(items.find((x) => x.id === i) || { name: i }).name} ${v}`).join(", ") : "";
+    head = `<span class="grow"><span class="tag ${procSel.test}">${esc(testName(procSel.test))}</span> <b>${esc(k ? takeLabel(procSel.test, k) : procSel.take)}</b>
+      <small>· ${k ? `${k.arm} arm · ${k.duration_s != null ? mmss(k.duration_s) : ""}${scores ? ` · scores: ${esc(scores)}` : ""}` : ""}</small></span>
+      ${has ? `<button class="small" data-summary>Summary</button><a class="btn-link" href="${base}/viewer.html" target="_blank" rel="noopener">Open in a new tab</a>` : ""}
+      <button class="small ghost" data-open="take" data-test="${procSel.test}" data-take="${esc(procSel.take)}">Folder</button>`;
+    if (has) {
+      flush = true;
+      body = `<iframe id="viewer-frame" src="${base}/viewer.html" title="Viewer for this take"></iframe>`;
+    } else {
+      body = `<div class="card"><h2>Not processed yet</h2><p>Process the takes (left) to see this one's videos with the tracking, the 3D skeleton and its joint angles here.</p></div>`;
+    }
+  } else {
+    const st = stepById(procSel.id);
+    const running = job && job.step === st.id;
+    head = `<span class="grow"><b>${esc(st.title)}</b> <small>${running && job.running ? "· running" : st.status !== "todo" ? `· ${esc(STATUS_TEXT[st.status])}` : ""}</small></span>`;
+    if (running && (job.running || st.id !== "regions")) {
+      body = `<div class="card">${jobHTML(job).replace(/^<h2>.*?<\/h2>/, "")}</div>`;
+    } else if (st.id === "regions") {
+      head += `<button class="small ghost" data-run="regions" ${busy() || st.blocked ? "disabled" : ""} title="The older way: a window per camera">Use the separate window</button>
+        <button class="primary" data-save-boxes ${st.blocked ? "disabled" : ""}>Save boxes</button>`;
+      body = boxesHTML(st);
+    } else {
+      body = `<div class="card">${instructions(st)}${st.status !== "todo" ? previousResult(st) : ""}
+        <div class="actions"><button class="primary big" data-run="${st.id}" ${st.blocked || busy() ? "disabled" : ""}>${st.status === "todo" ? "Start" : "Run again"}</button></div>
+        ${st.blocked ? `<p class="hint">${esc(st.blocked)}</p>` : ""}</div>`;
+    }
+  }
+  setHTML($("proc-head"), head);
+  $("proc-body").classList.toggle("flush", flush);
+  const focus = document.activeElement && document.activeElement.closest("#proc-body input");
+  if (!focus) setHTML($("proc-body"), body);
+  const out = document.querySelector("#proc-body pre.output");
+  if (out && !out.dataset.user) out.scrollTop = out.scrollHeight;
+  if (procSel.kind === "step" && procSel.id === "regions") loadBoxes();
+}
+
+// the boxes around the participant, drawn on a frame from the longest take
+let BOX = null;          // {key, take, cams, regions, imgs}
+
+function boxesHTML(st) {
+  if (st.blocked) return `<div class="card"><p>${esc(st.blocked)}</p></div>`;
+  if (!BOX || !BOX.cams) return `<div class="card"><p class="hint">Loading a picture from each camera…</p></div>`;
+  return `<div class="card" style="max-width:none;margin-bottom:12px">${instructions(st)}
+      <p class="hint">Pictures from the middle of the longest take (${esc(BOX.take.id)}). Drag in a picture to draw its box; drag again to redo it.</p></div>
+    <div id="boxes">${BOX.cams.map((c) => `<div class="box-cam" data-cam="${c.label}">
+      <div class="head"><b>${c.label}</b><span class="grow hint" id="boxinfo-${c.label}"></span>
+        <button class="small ghost" data-whole="${c.label}">Whole picture</button></div>
+      <div class="box-pic" data-boxpic="${c.label}"><img alt="A frame from ${c.label}" src="/api/regionframe/${c.label}.jpg?token=${encodeURIComponent(TOKEN)}&k=${encodeURIComponent(BOX.key)}"><canvas></canvas></div></div>`).join("")}</div>`;
+}
+
+async function loadBoxes(force) {
+  const longest = S.steps && stepById("regions");
+  if (!longest || longest.blocked) return;
+  const key = JSON.stringify(S.session.assessments ? Object.values(S.session.assessments).map((a) => a.takes.length) : []);
+  if (BOX && BOX.key === key && !force) { drawBoxes(); return; }
+  if (loadBoxes.busy) return;
+  loadBoxes.busy = true;
+  try {
+    const r = await fetch(`/api/regions?token=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    BOX = { key, take: j.take, cams: j.cams, regions: {} };
+    for (const c of j.cams) BOX.regions[c.label] = j.regions[c.label] || null;
+    lastHTML["proc-body"] = null;
+    renderProcMain();
+    document.querySelectorAll("#boxes img").forEach((im) => im.addEventListener("load", drawBoxes));
+  } catch (e) {
+    toast(e.message || "Couldn't load the pictures for the boxes.");
+  } finally { loadBoxes.busy = false; }
+}
+
+function drawBoxes() {
+  if (!BOX) return;
+  for (const c of BOX.cams) {
+    const pic = document.querySelector(`[data-boxpic="${c.label}"]`);
+    if (!pic) continue;
+    const img = pic.querySelector("img"), cv = pic.querySelector("canvas");
+    const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const r = contentRect(img, w, h);
+    const W = img.naturalWidth || c.width || 1, H = img.naturalHeight || c.height || 1;
+    const box = BOX.drag && BOX.drag.cam === c.label ? BOX.drag.box : BOX.regions[c.label];
+    const info = $(`boxinfo-${c.label}`);
+    if (info) info.textContent = box ? `box ${box[2] - box[0]}×${box[3] - box[1]} px` : "whole picture (no box)";
+    if (!box) continue;
+    const x0 = r.x + (box[0] / W) * r.w, y0 = r.y + (box[1] / H) * r.h, x1 = r.x + (box[2] / W) * r.w, y1 = r.y + (box[3] / H) * r.h;
+    g.fillStyle = "rgba(0,0,0,.55)";
+    g.fillRect(r.x, r.y, r.w, y0 - r.y); g.fillRect(r.x, y1, r.w, r.y + r.h - y1);
+    g.fillRect(r.x, y0, x0 - r.x, y1 - y0); g.fillRect(x1, y0, r.x + r.w - x1, y1 - y0);
+    g.strokeStyle = "#4aa8ff"; g.lineWidth = 2; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  }
+}
+
+function boxPoint(e, pic, label) {
+  const img = pic.querySelector("img");
+  const rect = pic.getBoundingClientRect();
+  const r = contentRect(img, rect.width, rect.height);
+  const cam = BOX.cams.find((c) => c.label === label);
+  const W = img.naturalWidth || cam.width, H = img.naturalHeight || cam.height;
+  const x = Math.min(Math.max((e.clientX - rect.left - r.x) / r.w, 0), 1) * W;
+  const y = Math.min(Math.max((e.clientY - rect.top - r.y) / r.h, 0), 1) * H;
+  return [Math.round(x), Math.round(y)];
+}
+
+document.addEventListener("mousedown", (e) => {
+  const pic = e.target.closest("[data-boxpic]");
+  if (!pic || !BOX) return;
+  e.preventDefault();
+  const label = pic.dataset.boxpic;
+  const p = boxPoint(e, pic, label);
+  BOX.drag = { cam: label, start: p, box: [p[0], p[1], p[0], p[1]], pic };
+});
+document.addEventListener("mousemove", (e) => {
+  if (!BOX || !BOX.drag) return;
+  const d = BOX.drag, p = boxPoint(e, d.pic, d.cam);
+  d.box = [Math.min(d.start[0], p[0]), Math.min(d.start[1], p[1]), Math.max(d.start[0], p[0]), Math.max(d.start[1], p[1])];
+  drawBoxes();
+});
+document.addEventListener("mouseup", () => {
+  if (!BOX || !BOX.drag) return;
+  const d = BOX.drag;
+  BOX.drag = null;
+  if (d.box[2] - d.box[0] > 20 && d.box[3] - d.box[1] > 20) BOX.regions[d.cam] = d.box;
+  drawBoxes();
+});
+window.addEventListener("resize", () => drawBoxes());
+
+// ------------------------------------------------------------------ the recording timers, between polls
+function tick() {
   if (S && S.take && recClock) {
     const el = (Date.now() - recClock.start) / 1000;
-    const task = taskById(S.take.test, S.take.task);
-    const txt = `REC ${mmss(el)} · ${testName(S.take.test)} · ${task ? task.name : S.take.task} · ${S.take.id[0] === "R" ? "right" : "left"} arm · take ${S.take.id.split("_t").pop()}`;
-    if (banner.textContent !== txt) banner.textContent = txt;
-    banner.hidden = false;
+    const c = $("bar-clock");
+    if (c && c.textContent !== mmss(el)) c.textContent = mmss(el);
     document.querySelectorAll(".rec-timer").forEach((x) => { x.textContent = mmss(el); });
-    document.title = `● REC ${mmss(el)} · Mocap`;
+    document.title = `● REC ${mmss(el)} · ${APP_NAME}`;
   } else if (S && S.job && S.job.running && S.job.recording) {
-    banner.textContent = `REC ${mmss(S.job.recording_elapsed)} · ${S.job.title}`;
-    banner.hidden = false;
-    document.title = `● REC · Mocap`;
+    document.title = `● REC · ${APP_NAME}`;
   } else {
-    banner.hidden = true;
-    document.title = "Mocap session";
+    document.title = S && S.session ? `${S.session.study_id} · ${APP_NAME}` : APP_NAME;
   }
 }
 setInterval(tick, 250);
 
+// ------------------------------------------------------------------ dialogs
+function showModal(html) { const m = $("modal"); m.innerHTML = `<div class="card modal">${html}</div>`; m.hidden = false; }
+function closeModal() { $("modal").hidden = true; $("modal").innerHTML = ""; }
+
+function detailsHTML() {
+  const pt = S.session.patient || {};
+  const sel = (v, opts) => opts.map(([val, lab]) => `<option value="${val}" ${v === val ? "selected" : ""}>${lab}</option>`).join("");
+  return `<h2>Participant details</h2>
+    <div class="form-grid">
+      <div class="form-row wide"><label for="d-name">Name <span class="note">(optional)</span></label><input id="d-name" maxlength="80" value="${esc(S.name)}">
+        <div class="note">Kept only in participant_key.csv on this laptop.</div></div>
+      <div class="form-row"><label for="d-age">Age</label><input id="d-age" type="number" min="1" max="119" value="${pt.age ?? ""}" style="width:100px"></div>
+      <div class="form-row"><label for="d-sex">Sex</label><select id="d-sex">${sel(pt.sex || "", [["", "—"], ["female", "Female"], ["male", "Male"], ["other", "Other"]])}</select></div>
+      <div class="form-row"><label for="d-cond">Condition</label><input id="d-cond" list="conditions2" maxlength="80" value="${esc(pt.condition || "")}">
+        <datalist id="conditions2">${CONDITIONS.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></div>
+      <div class="form-row"><label for="d-side">Affected side</label><select id="d-side">${sel(pt.affected_side || "", [["", "—"], ["right", "Right"], ["left", "Left"], ["both", "Both"], ["neither", "Neither"]])}</select></div>
+    </div>
+    <div class="actions"><button class="primary" data-save-details>Save</button><button data-close-modal>Cancel</button></div>
+    <p class="hint">Study ID ${esc(S.session.study_id)}, visit ${S.session.visit}. Age, sex, condition and side go into the test folders and the export; the name doesn't.</p>`;
+}
+
+function keysHTML() {
+  return `<h2>Keyboard shortcuts</h2><div id="keys-help"><table>
+    <tr><td><kbd>Space</kbd></td><td>Start or stop a take of the task shown (Capture, recording a test)</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>Previous / next task</td></tr>
+    <tr><td><kbd>0</kbd>–<kbd>3</kbd></td><td>Score the item marked with the keys (the first one not scored yet)</td></tr>
+    <tr><td><kbd>S</kbd></td><td>Skeleton on the live pictures on or off</td></tr>
+    <tr><td><kbd>B</kbd></td><td>Board finder on or off</td></tr>
+    <tr><td><kbd>1</kbd>… with <kbd>Alt</kbd></td><td>Make camera 1, 2… big (again: back to all)</td></tr>
+    <tr><td><kbd>?</kbd></td><td>This list</td></tr></table></div>
+    <div class="actions"><button data-close-modal>Close</button></div>`;
+}
+
 // ------------------------------------------------------------------ clicks and keys
+function startTake(test, task) {
+  curTake[`${test}|${armOf(test)}|${task}`] = undefined;
+  audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+  beep(660);
+  return api("take_start", { test, task });
+}
+
+function stopTake() {
+  const t = S.take;
+  return api("take_stop").then(() => { if (t) { beep(440); curTake[`${t.test}|${armOf(t.test)}|${t.task}`] = t.id; render(); } });
+}
+
+function score(test, take, item, value, task) {
+  const target = take ? takesOf(test).find((k) => k.id === take) : null;
+  const cur = target ? target.scores[item] : best(test, armOf(test))[item];
+  // pressing the chosen score again clears it
+  return api("score", { test, take, item, value: target && cur === value ? null : value })
+    .then(() => { if (!take) { const k = takesOf(test, armOf(test), task).find((x) => !x.folder); if (k) curTake[`${test}|${armOf(test)}|${task}`] = k.id; render(); } });
+}
+
+function gotoTask(test, task) {
+  curTask[test] = task; render();
+  $("ctx").scrollTo({ top: 0 });
+}
+
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("button, .step, summary, .tile");
+  if (e.target.id === "modal") { closeModal(); return; }
+  const b = e.target.closest("button, .step, summary, .tile, .cam-row .top, .take-item");
   if (!b) return;
   if (b.tagName === "SUMMARY") { setTimeout(() => { showOutput = $("out-toggle")?.open; }, 0); return; }
   const d = b.dataset;
   if (d.tile) {
-    bigTile = bigTile === d.tile ? null : d.tile;
-    document.querySelectorAll(".tile").forEach((t) => t.classList.toggle("big", t.dataset.tile === bigTile));
+    bigTile = bigTile === d.tile ? null : d.tile; render();
+  } else if (d.mode) {
+    if (S.take && d.mode !== "capture") { toast("Stop the take first."); return; }
+    mode = d.mode; render();
+  } else if (d.camToggle) {
+    if (openCams.has(d.camToggle)) openCams.delete(d.camToggle); else openCams.add(d.camToggle);
+    lastHTML.cams = null; render();
   } else if (d.run) {
     e.stopPropagation(); audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-    selected = d.run; api("run", { step: d.run });
+    if (stepById(d.run).phase === "after") procSel = { kind: "step", id: d.run }; else selected = d.run;
+    api("run", { step: d.run });
+  } else if (d.boxes !== undefined) {
+    e.stopPropagation(); procSel = { kind: "step", id: "regions" }; render();
   } else if (d.stop !== undefined) {
     if (d.confirm && !confirm(d.confirm)) return;
     api("stop");
@@ -616,12 +1306,19 @@ document.addEventListener("click", (e) => {
     api("cameras_on");
   } else if (d.camerasOff !== undefined) {
     api("cameras_off");
+  } else if (d.exposure) {
+    b.disabled = true;
+    toast(d.exposure === "lock" ? "Letting the cameras find their exposure (a few seconds)…" : "Back to automatic exposure.");
+    api("exposure", { action: d.exposure }).then((j) => {
+      toast(j.problems && j.problems.length ? j.problems.join(" ") : d.exposure === "lock" ? "Exposure fixed for this room and saved." : "Automatic exposure is on.");
+    }).catch(() => {});
+  } else if (d.expSet) {
+    const v = $(`exp-${d.expCam}`).value;
+    api("exposure", { action: "set", kind: d.expSet, value: v }).then((j) => toast(j.problems && j.problems.length ? j.problems.join(" ") : `Exposure fixed at ${v}.`)).catch(() => {});
   } else if (d.takeStart) {
-    curTake[`${d.test}|${armOf(d.test)}|${d.takeStart}`] = undefined;
-    beep(660); api("take_start", { test: d.test, task: d.takeStart });
+    startTake(d.test, d.takeStart).catch(() => {});
   } else if (d.takeStop !== undefined) {
-    const t = S.take;
-    api("take_stop").then(() => { if (t) { beep(440); curTake[`${t.test}|${armOf(t.test)}|${t.task}`] = t.id; render(); } });
+    stopTake().catch(() => {});
   } else if (d.pickTake) {
     curTake[`${d.test}|${armOf(d.test)}|${d.task}`] = d.pickTake; render();
   } else if (d.discard) {
@@ -632,55 +1329,116 @@ document.addEventListener("click", (e) => {
     e.stopPropagation();
     api("take_discard", { test: d.test, take: d.keep, discard: false });
   } else if (d.score) {
-    const target = d.take ? takesOf(d.test).find((k) => k.id === d.take) : null;
-    const cur = target ? target.scores[d.score] : best(d.test, armOf(d.test))[d.score];
-    const value = Number(d.value);
-    // pressing the chosen score again clears it
-    api("score", { test: d.test, take: d.take, item: d.score, value: target && cur === value ? null : value })
-      .then(() => { if (!d.take) { const k = takesOf(d.test, armOf(d.test), d.task).find((x) => !x.folder); if (k) curTake[`${d.test}|${armOf(d.test)}|${d.task}`] = k.id; render(); } });
-  } else if (d.task) {
-    e.stopPropagation(); curTask[d.test] = d.task; render(); window.scrollTo({ top: 0 });
+    score(d.test, d.take, d.score, Number(d.value), d.task).catch(() => {});
+  } else if (d.task && b.classList.contains("task-cell")) {
+    gotoTask(d.test, d.task);
   } else if (d.gotoTask) {
-    curTask[d.test] = d.gotoTask; render(); window.scrollTo({ top: 0 });
-    document.querySelector(".task-row.current")?.scrollIntoView({ block: "nearest" });
+    gotoTask(d.test, d.gotoTask);
   } else if (d.addTest) {
     selected = `record-${d.addTest}`; api("test", { test: d.addTest, include: true });
-  } else if (d.removeTest) {
-    selected = null; api("test", { test: d.removeTest, include: false });
   } else if (d.arm) {
     api("arm", { test: d.test, arm: d.arm });
   } else if (d.open) {
     api("open", { what: d.open, test: d.test, take: d.take });
   } else if (d.resume) {
-    selected = null; api("session_resume", { key: d.resume });
+    selected = null; procSel = null; mode = "capture"; api("session_resume", { key: d.resume });
   } else if (d.saveDetails !== undefined) {
     api("patient", { name: $("d-name").value, patient: { age: $("d-age").value, sex: $("d-sex").value, condition: $("d-cond").value, affected_side: $("d-side").value } })
-      .then(() => { selected = null; toast("Saved."); document.activeElement.blur(); render(); });
-  } else if (d.closeDetails !== undefined) {
-    selected = null; render();
+      .then(() => { closeModal(); toast("Saved."); render(); });
+  } else if (d.closeModal !== undefined) {
+    closeModal();
   } else if (d.selectStep) {
-    selected = d.selectStep; render();
-  } else if (d.select && !(S.job && S.job.running) && !S.take) {
-    selected = d.select; render();
+    const st = stepById(d.selectStep);
+    if (st.phase === "after") { mode = "process"; procSel = { kind: "step", id: st.id }; } else selected = d.selectStep;
+    render();
+  } else if (d.boardOn !== undefined) {
+    api("live", { board: true });
+  } else if (d.skeletonOn !== undefined) {
+    api("live", { skeleton: true });
+  } else if (d.boardReset !== undefined) {
+    api("live", { board_reset: true });
+  } else if (d.boardSize !== undefined) {
+    api("board_size", { square_mm: $("board-mm").value }).then(() => toast("Board size saved."));
+  } else if (d.saveBoxes !== undefined) {
+    api("regions", { regions: BOX ? BOX.regions : {} }).then((j) => toast(j.summary));
+  } else if (d.whole) {
+    if (BOX) { BOX.regions[d.whole] = null; drawBoxes(); }
+  } else if (d.viewTest) {
+    procSel = { kind: "take", test: d.viewTest, take: d.viewTake }; render();
+  } else if (d.summary !== undefined) {
+    const base = `/take/${encodeURIComponent(TOKEN)}/${encodeURIComponent(procSel.test)}/${encodeURIComponent(procSel.take)}`;
+    fetch(`${base}/summary.txt`).then((r) => (r.ok ? r.text() : Promise.reject())).then((t) =>
+      showModal(`<h2>Summary</h2><pre class="summary-text">${esc(t)}</pre><div class="actions"><button data-close-modal>Close</button></div>`))
+      .catch(() => toast("No summary for this take yet."));
+  } else if (d.select) {
+    const st = stepById(d.select);
+    if (busy() && !(st.test && S.take && st.test === S.take.test)) return;
+    if (st.phase === "after") procSel = { kind: "step", id: st.id }; else selected = d.select;
+    render();
   }
 });
 
 document.addEventListener("change", (e) => {
-  if (e.target.id === "floor") api("floor", { seconds: e.target.value });
+  const id = e.target.id;
+  if (id === "floor") api("floor", { seconds: e.target.value });
+  else if (id === "ov-skeleton") api("live", { skeleton: e.target.checked });
+  else if (id === "ov-board") api("live", { board: e.target.checked });
+  else if (id === "ov-grid") { showGrid = e.target.checked; render(); }
+  else if (id === "ov-model") { api("live", { model: e.target.value }); e.target.blur(); }
+  else if (id === "ov-rate") { api("live", { rate: Number(e.target.value) }); e.target.blur(); }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (!S || !S.session) return;
+  if (e.target.closest("input, select, textarea") || e.ctrlKey || e.metaKey) return;
+  if (!$("modal").hidden) { if (e.key === "Escape") closeModal(); return; }
+  const k = e.key;
+  if (k === "?") { showModal(keysHTML()); e.preventDefault(); return; }
+  if (e.altKey && /^[1-9]$/.test(k)) {
+    const labels = Object.keys(tiles), l = labels[Number(k) - 1];
+    if (l) { bigTile = bigTile === l ? null : l; render(); }
+    e.preventDefault(); return;
+  }
+  if (mode !== "capture") return;
+  if (k === "s" || k === "S") { api("live", { skeleton: !trackerOpts().skeleton }); return; }
+  if (k === "b" || k === "B") { api("live", { board: !trackerOpts().board }); return; }
+  const st = stepById(selected);
+  if (!st || !st.test || !armOf(st.test)) return;
+  const test = st.test, task = pickTask(test);
+  if (k === " ") {
+    e.preventDefault();
+    if (document.activeElement && document.activeElement.tagName === "BUTTON") document.activeElement.blur();
+    if (e.repeat) return;
+    if (S.take) stopTake().catch(() => {});
+    else if (!camsOn()) toast("Turn the cameras on first.");
+    else if (!(S.job && S.job.running)) startTake(test, task.id).catch(() => {});
+  } else if (k === "ArrowRight" || k === "ArrowLeft") {
+    const tasks = tasksOf(test), i = tasks.findIndex((t) => t.id === task.id);
+    const t = tasks[i + (k === "ArrowRight" ? 1 : -1)];
+    if (t) { e.preventDefault(); gotoTask(test, t.id); }
+  } else if (/^[0-3]$/.test(k)) {
+    const target = scoreTarget(test, armOf(test), task);
+    if (target && target.status === "discarded") return;
+    const item = task.items.find((i) => i.id === keyItem(task, target));
+    if (!item.options.some((o) => o.value === Number(k))) { toast(`${item.name}: ${item.options.map((o) => o.value).join(", ")} only.`); return; }
+    score(test, target ? target.id : "", item.id, Number(k), task.id).catch(() => {});
+  }
 });
 
 // a refused action has already been explained in the toast
 window.addEventListener("unhandledrejection", (e) => e.preventDefault());
 
 $("btn-switch").onclick = () => {
-  if ((S.job && S.job.running) || S.take) { toast("Finish the take or step that's running first."); return; }
-  selected = null; $("start").dataset.drawn = ""; api("session_close");
+  if (busy()) { toast("Finish the take or step that's running first."); return; }
+  selected = null; procSel = null; mode = null; BOX = null; cover = null; $("start").dataset.drawn = ""; api("session_close");
 };
-$("btn-details").onclick = () => { selected = "details"; render(); };
+$("btn-details").onclick = () => showModal(detailsHTML());
+$("btn-keys").onclick = () => showModal(keysHTML());
 $("btn-guide").onclick = () => window.open("/static/guide.html", "_blank");
 
 (async () => {
   P = await (await fetch("/api/protocols")).json();
   await poll();
   setInterval(poll, 700);
+  liveLoop();
 })();

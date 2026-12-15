@@ -188,11 +188,18 @@ def record(args):
         raise SystemExit("--aim needs the preview window, so leave out --no-preview.")
     cameras, keep = open_cameras(args)
 
+    if args.encoders and not args.trigger:
+        raise SystemExit("--encoders needs --trigger: the brace is read by the trigger box.")
+    from lsl_events import open_events
+    events = open_events(args.lsl)
     trigger, pulses_at_start = None, None
     if args.trigger:
         from trigger import open_trigger
         trigger = open_trigger(args.trigger)
         print(f"Trigger: {trigger.version} on {trigger.port}")
+        if args.encoders:
+            n = trigger.enable_encoders()
+            print(f"Encoder brace: {n} encoder(s) found" + ("" if n else " - check the brace cable"))
     start_all(cameras)
     for k in keep:
         if hasattr(k, "enable_timestamp_sync"):
@@ -224,9 +231,12 @@ def record(args):
             cam.start_writer(session_dir)
         started_at = datetime.now().isoformat(timespec="seconds")
         pulses_at_start = trigger.pulses() if trigger is not None else None
+        if trigger is not None and args.encoders:
+            trigger.log_encoders(session_dir / "encoders.csv", pulses_at_start)
         for cam in cameras:
             cam.recording = True
         t0 = time.monotonic()
+        events.send(f"recording_start {session_dir.name} pulses_at_start={pulses_at_start}")
         print(f"Recording to {session_dir}")
         try:
             while True:
@@ -258,11 +268,15 @@ def record(args):
         if trigger is not None:
             try:
                 total = trigger.stop()
+                trigger.stop_logging()
                 if session_dir is not None and pulses_at_start is not None:
                     pulses_during = total - pulses_at_start
             except Exception as e:
                 print(f"Note: couldn't read the trigger box at the end ({e}).")
             trigger.close()
+        if session_dir is not None:
+            events.send(f"recording_stop {session_dir.name} pulses={pulses_during} reason={stop_reason}")
+        events.close()
         for cam in cameras:
             cam.stop()
         if preview:
@@ -283,7 +297,8 @@ def record(args):
         "cameras": [cam.summary() for cam in cameras],
     }
     if trigger is not None:
-        session["trigger"] = {**trigger.summary(), "fps": args.fps, "pulses_during_recording": pulses_during}
+        session["trigger"] = {**trigger.summary(), "fps": args.fps, "pulses_during_recording": pulses_during,
+                              "pulses_at_start": pulses_at_start}
     with open(session_dir / "session.json", "w") as f:
         json.dump(session, f, indent=2)
 
@@ -318,6 +333,10 @@ def main(argv=None):
     ap.add_argument("--simulate", type=int, default=0, help="record from N simulated cameras (testing)")
     ap.add_argument("--allow-removable", action="store_true", help="allow recording to a flash drive")
     ap.add_argument("--list-profiles", action="store_true")
+    ap.add_argument("--encoders", action="store_true",
+                    help="with --trigger: log the encoder brace's angles, one per frame, to encoders.csv")
+    ap.add_argument("--lsl", action="store_true",
+                    help="send recording start/stop events on Lab Streaming Layer (for EMG alignment)")
     ap.add_argument("--trigger", help="'auto' or a COM port: hardware sync from the Arduino trigger box "
                                       "('sim' for a pretend one)")
     return record(ap.parse_args(argv))

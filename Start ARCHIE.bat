@@ -1,7 +1,8 @@
 @echo off
-rem Starts the mocap app. Double-click this file (or a shortcut to it on the desktop).
+rem Starts ARCHIE (the ARC mocap app). Double-click this file, or the ARCHIE shortcut on the desktop
+rem or in the Start menu (make_shortcuts.bat makes them).
 rem Keep the black window open while you work; closing it closes the app.
-title Mocap app - keep this window open
+title ARCHIE - keep this window open
 cd /d "%~dp0"
 
 set "ACT="

@@ -565,6 +565,8 @@ def steps(state):
         blocked = None
         if sid == "calibrate" and not ({"calib-start", "calib-end"} & set(rec)):
             blocked = "Record a calibration first."
+        elif sid == "calibrate" and board_needs_size(state):
+            blocked = "This isn't our usual board: measure one square and type its size (Calibration panel)."
         elif sid == "regions" and not recs:
             blocked = "Record a take first."
         elif sid == "process":
@@ -607,11 +609,13 @@ def commands(settings, state, step_id, stop_file):
         return record(step_id, settings.calibration_seconds)
     if step_id == "calibrate":
         cmds = []
+        board = write_board(settings, state)
+        extra = ["--board", str(board)] if board else []
         if "calib-end" in rec:
-            cmds.append(dict(env="process", script="processing/calibrate.py", args=[rec["calib-end"]],
+            cmds.append(dict(env="process", script="processing/calibrate.py", args=[rec["calib-end"]] + extra,
                              parse="calibrate", name="calib-end", label="Calibrating from the end calibration"))
         if "calib-start" in rec:
-            args = [rec["calib-start"]]
+            args = [rec["calib-start"]] + extra
             if state.get("floor_seconds"):
                 args += ["--floor", f"{float(state['floor_seconds']):g}"]
             if "calib-end" in rec:
@@ -646,6 +650,60 @@ def commands(settings, state, step_id, stop_file):
                              label=f"Checking the {p['name']} tracking (on its longest take)"))
         return cmds
     return []
+
+
+# ---------------------------------------------------------------- the calibration board
+
+def set_board(settings, state, desc):
+    """The board the live view recognised (board_detect.py). Our own board needs nothing more;
+    another one needs its square measured before calibrating."""
+    if not desc:
+        return
+    keep = state.get("board") or {}
+    same = keep and all(keep.get(k) == desc.get(k) for k in ("squares_x", "squares_y", "dictionary", "legacy"))
+    if desc.get("ours"):
+        state["board"] = None
+    elif not same:
+        state["board"] = {k: desc.get(k) for k in ("name", "squares_x", "squares_y", "dictionary", "legacy")}
+        state["board"].update(square_length_mm=None, marker_length_mm=None)
+    else:
+        return
+    save(settings, state)
+
+
+def set_board_size(settings, state, square_mm, marker_mm=None):
+    b = state.get("board")
+    if not b:
+        raise ValueError("The usual board is in use: its size is already known.")
+    sq = float(square_mm)
+    if not 5 <= sq <= 500:
+        raise ValueError("Give one square's side in millimetres, e.g. 80.")
+    mk = float(marker_mm) if marker_mm else 0.75 * sq
+    if not 0 < mk < sq:
+        raise ValueError("The marker must be smaller than its square.")
+    b.update(square_length_mm=sq, marker_length_mm=round(mk, 2))
+    save(settings, state)
+
+
+def board_needs_size(state):
+    b = state.get("board")
+    return bool(b and not b.get("square_length_mm"))
+
+
+def write_board(settings, state):
+    """The session's other board as a .toml for calibrate.py --board, or None for our usual board."""
+    b = state.get("board")
+    if not b or not b.get("square_length_mm"):
+        return None
+    path = settings.sessions_dir / f"{state['key']}_board.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([
+        "# The board the app recognised in the live view; the square size was measured and typed in.",
+        f'name = "{b["name"]}"', f'squares_x = {int(b["squares_x"])}', f'squares_y = {int(b["squares_y"])}',
+        f'dictionary = "{b["dictionary"]}"', f'square_length_mm = {float(b["square_length_mm"]):g}',
+        f'marker_length_mm = {float(b["marker_length_mm"]):g}',
+        f'legacy_pattern = {"true" if b.get("legacy") else "false"}']) + "\n")
+    return path
 
 
 def task_name(test, task_id):
