@@ -6,7 +6,9 @@
 <title>How the mocap app works</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
-  main { max-width: 860px; }
+  body { overflow-y: auto; }
+  main { max-width: 900px; margin: 0 auto; padding: 18px; }
+  main .card { max-width: none; }
   .card p, .card li { line-height: 1.6; }
   table { border-collapse: collapse; width: 100%; font-size: 15px; }
   th, td { text-align: left; padding: 8px 10px; border-top: 1px solid var(--line); vertical-align: top; }
@@ -15,12 +17,16 @@
 </style>
 </head>
 <body>
-<header><div class="brand">How the mocap app works</div></header>
+<header class="topbar"><div class="brand"><img src="/static/icon.svg" alt="" width="26" height="26">How the mocap app works</div></header>
 <main>
 <div class="card">
   <h2>What it does</h2>
   <p>The app records a participant's Fugl-Meyer (FMA-UE) and, optionally, ARAT assessments with three cameras, task by task, with your scores for each task. Then it turns the videos into 3D movement of the arms and hands, with one joint-angle file per task. Every step has a button. Work down the list on the left from top to bottom. After each step, its card turns green (fine), amber (fine, but read the note) or red (redo it).</p>
-  <p>The page has three columns: the steps on the left, what to do now in the middle, and the cameras' <b>live view</b> on the right.</p>
+  <p>The page has two parts, picked at the top:</p>
+  <ul>
+    <li><b>Capture</b>, while the participant is there. Left: the session's steps, the <b>Cameras</b> (each camera's frame rate, timing and exposure) and <b>Live tracking</b> (the skeleton and the calibration board drawn on the pictures). Middle: the cameras' live pictures, with the record bar above them. Right: what to do now, and the FMA-UE/ARAT recorder with the score buttons.</li>
+    <li><b>Process &amp; Playback</b>, after the session. Left: calibrating, the boxes around the participant and processing, then every take. Right: whatever is picked: a step's progress, the boxes (drawn on the page) or a take's viewer, inside the page.</li>
+  </ul>
   <p>Everything is saved as you go. If the app or the laptop closes, open the app again, pick the session under <b>Carry on with a recent session</b>, and continue from the first step that isn't green.</p>
 </div>
 
@@ -50,40 +56,42 @@
   <h3>Before the participant arrives</h3>
   <ol>
     <li><b>Check the cameras.</b> Each camera's power first, then its USB cable straight into the laptop. Every camera should be listed.</li>
-    <li><b>Aim the cameras.</b> The live view on the right turns on (click a picture to make it bigger). Each picture should show the head and shoulders with room above a raised arm, the whole table (ARAT) or the lap (FMA-UE only), and both hands at full reach. Lock the tripods and don't touch them again until after the end calibration. The cameras stay on until the end calibration.</li>
+    <li><b>Aim the cameras.</b> The live pictures turn on in the middle (click a picture to make it bigger). Turn on the <b>Skeleton</b> under Live tracking and sit where the participant will: every camera should draw your shoulders, arms and hands, with room above a raised arm, the whole table (ARAT) or the lap (FMA-UE only), and both hands at full reach. Then press <b>Auto-set exposure for this room</b> under Cameras, with the room's lights as they'll be: each camera picks its exposure for a moment, then keeps it (saved for next time). Lock the cameras and don't touch them again until after the end calibration.</li>
   </ol>
   <h3>With the participant</h3>
   <ol start="3">
-    <li><b>Start calibration</b> (1 minute 30 seconds). Move the ChArUco board slowly through the space where the hands will be, tilting it, printed side toward the cameras. When the app beeps and says so, lay it flat until the end: on the table, or, with no table (FMA-UE only), on the seat of the empty chair or the floor, where a camera can see it.</li>
+    <li><b>Start calibration</b> (1 minute 30 seconds). The app finds the board by itself and outlines it on the pictures: <b>yellow while it moves, green when it's held still</b>. Move it slowly through the space where the hands will be, tilting it, printed side toward the cameras, and <b>hold it still for a second at each spot</b>. The panel on the right counts the still views per camera and the views two cameras share; green squares on the pictures show where the board has been. When the app beeps and says so, lay it flat until the end: on the table, or, with no table (FMA-UE only), on the seat of the empty chair or the floor, where a camera can see it. If a different board is used, the app says so and asks for one square's size in millimetres (measure it with a ruler).</li>
     <li><b>Record the FMA-UE</b>, and the ARAT if it's being done today. See below.</li>
     <li><b>End calibration.</b> The same as the start calibration, with the cameras untouched.</li>
   </ol>
   <h3>After the session (the participant can leave)</h3>
   <ol start="6">
     <li><b>Calibrate the cameras</b> (10-20 minutes, nothing to do).</li>
-    <li><b>Draw boxes around the participant.</b> For each camera, drag a generous box around the participant (head to knees, both arms at full reach, and the table where the hands work, if there is one) and press Enter. This stops the tracking from following the PT.</li>
+    <li><b>Draw boxes around the participant.</b> A picture from each camera opens on the page. Drag a generous box around the participant in each (head to knees, both arms at full reach, and the table where the hands work, if there is one), then <b>Save boxes</b>. This stops the tracking from following the PT.</li>
     <li><b>Process the takes.</b> Every kept take, then one joint-angle file per take. About 1-1.5 hours per 10 minutes of takes. Keep the laptop plugged in and awake. If it stops, press Start again; it carries on with the takes not done yet.</li>
-    <li><b>See the results.</b> The joint-angle files, a table of every take with its scores, and a viewer for each take (videos with tracking, the 3D skeleton, the joint angles).</li>
+    <li><b>See the results.</b> Click a take under Takes: its viewer opens in the page (videos with tracking, the 3D skeleton, the joint angles). The joint-angle files and the table of every take with its scores are under Files.</li>
   </ol>
 </div>
 
 <div class="card">
   <h2>Recording a test, task by task</h2>
-  <p>Click <b>Record the FMA-UE</b> (or the ARAT) in the steps. Its tasks open underneath, in the form's order; click any task to go to it. The middle column shows the task, how it's done, a big <b>Start</b> button and the score buttons.</p>
+  <p>Click <b>Record FMA-UE</b> (or ARAT) in the steps. The right-hand panel shows the totals, a row of numbered squares (every task, in the form's order: click one to go to it), the task, how it's done, a big <b>record</b> button and the score buttons. With the skeleton on, a line under the button says whether each camera sees the arm being tested.</p>
+  <p><b>Keys:</b> <kbd>Space</kbd> starts and stops a take, <kbd>←</kbd> <kbd>→</kbd> go to the previous or next task, <kbd>0</kbd>-<kbd>3</kbd> score the item marked with the keys, <kbd>S</kbd> turns the skeleton on or off. <kbd>?</kbd> lists them.</p>
   <ol>
     <li>Sleeves above the elbows, no watch. Check the <b>arm</b> at the top (right or left). Each arm has its own takes and scores.</li>
-    <li>Get the participant into the starting position, then press <b>● Start recording</b>. The live view shows a red REC bar with the task and the time.</li>
+    <li>Get the participant into the starting position, then press <b>● Start recording</b> (or <kbd>Space</kbd>). The bar above the pictures turns red with the task and the time.</li>
     <li>Press <b>■ Stop</b> when the movement is done. That's one <b>take</b>. It appears as a chip (Take 1 · 0:12) with a dot: green fine, amber a few dropped frames (hover to see), red record it again.</li>
     <li><b>Score</b> it with the 0 / 1 / 2 buttons (0-3 for the ARAT). You can score while it's still recording. Each button says what the score means. Press a chosen score again to clear it.</li>
     <li>Need another go? Press <b>Record take 2</b>. Every take keeps its own scores; click a take's chip to see or change them.</li>
     <li>A take that went wrong (wrong movement, someone in the way): press <b>Discard</b> on its chip. Its files are kept, but it's left out of processing, the files for analysis and the totals. <b>Keep</b> undoes it.</li>
-    <li>Press <b>Next</b> for the next task. The dot beside each task in the list: blue ring = started, green = every item scored.</li>
+    <li>Press <b>Next</b> for the next task. The numbered squares: blue = started, green = every item scored, red = recording.</li>
   </ol>
   <ul>
     <li><b>Totals</b> at the top (A, B, C, D, Motor A-D /66; for the ARAT the four subtests and /57) use each item's <b>best</b> score among the kept takes. Part A.V counts only once part A.IV scores the full 6, as the form says.</li>
     <li>Reflexes, sensation, passive motion and joint pain are usually <b>scored without a recording</b>: just press the scores. A recording is still possible.</li>
     <li>Some FMA-UE tasks score several items from one movement: the flexor synergy, for example, scores six joints. Record it once and score all six from that take.</li>
-    <li>The cameras stay on between tasks, so a take starts the moment you press Start. They turn off by themselves for the camera check, calibration and processing, or with <b>Turn off</b> in the live view.</li>
+    <li>The cameras stay on between tasks, so a take starts the moment you press Start. They turn off by themselves for the camera check, calibration and processing, or with <b>Turn off</b> under Cameras.</li>
+    <li>The live skeleton is only a check that the cameras can follow the participant. Nothing from it is saved: the recordings are processed afterwards with the full model.</li>
   </ul>
   <p class="hint">Every take is its own folder, with <code>take.json</code> holding its task and scores. The test folder also has <code>scores.csv</code> (every take's scores) and <code>assessment.json</code>, updated after every change.</p>
 </div>
@@ -100,7 +108,10 @@
     <tr><td>Calibration amber: "heights look wrong"</td><td>Change "Board lay flat at" on the start calibration step to the second the board was flat, and calibrate again.</td></tr>
     <tr><td>The live view says "Didn't start", or a camera says "no frames"</td><td>Check that camera's power and USB cable, close Orbbec Viewer and Azure Kinect Viewer, then <b>Turn on</b> again. Still stuck: run <b>Check the cameras</b>.</td></tr>
     <tr><td>A take's dot is red</td><td>A camera dropped too many frames or stopped. Discard it and record the task again.</td></tr>
-    <tr><td>A box window won't close</td><td>Click on that window and press Enter.</td></tr>
+    <tr><td>Live tracking says it stopped, or the skeleton never appears</td><td>The skeleton runs in the mocap-process environment. Turn the skeleton off and on again; the message under Live tracking says what went wrong. Try <i>Body only</i>, which is lighter. The recording works without it.</td></tr>
+    <tr><td>The board is never found</td><td>Hold it closer, printed side to the cameras, out of glare. If the app finds a different board than ours, it asks for its square size; <i>Not this board? Look again</i> starts over.</td></tr>
+    <tr><td>Fast hands are blurred, or the cameras' timing spreads apart</td><td>Press <b>Auto-set exposure for this room</b> with the room's lights on as they'll be; add light if the picture is dark.</td></tr>
+    <tr><td>A box window won't close (the separate-window way)</td><td>Click on that window and press Enter.</td></tr>
     <tr><td>The page says it lost contact</td><td>The black window was closed. Double-click Start Mocap again and carry on.</td></tr>
   </table>
 </div>

@@ -69,6 +69,7 @@ class OrbbecCamera(CameraBase):
 
     def __init__(self, octx, index, width, height, fps):
         ob = octx.ob
+        self._ob = ob
         self.device = octx.device(index)               # keep a reference so the device stays valid
         info = self.device.get_device_info()
         serial = info.get_serial_number()
@@ -126,6 +127,13 @@ class OrbbecCamera(CameraBase):
         out = super().summary()
         out["color_settings"] = self.color_settings
         return out
+
+    def read_color(self):
+        return color_settings.read_orbbec(self.device, self._ob)
+
+    def apply_color(self, settings):
+        self.color_settings = color_settings.apply_orbbec(self.device, self._ob, settings)
+        return self.color_settings
 
     def stop(self):
         try:

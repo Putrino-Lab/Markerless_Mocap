@@ -37,6 +37,8 @@ recording ──► session_io.py (line cameras up) ──► detect_2d.py (Medi
 | `export_hand_labels.py` | Hand-keypoint training labels from frames where 3+ cameras agree (multiview bootstrapping), COCO format. A hand model fine-tuned on them is used with `process_recording.py ... --model rtmpose --rtm-hand-model <file.onnx>` |
 | `check_tracking.py` | When the 3D looks wrong: tells a camera following someone else apart from a calibration that doesn't fit, from the 2D points alone |
 | `pick_regions.py` | Draw a box around the patient in each camera so MediaPipe ignores the therapist (`regions.json`) |
+| `live_tracker.py` | For the app: the skeleton (MediaPipe, lightest setting) and the board on the cameras' live pictures, a few times a second; nothing saved |
+| `board_detect.py` | Recognises the ChArUco board (ours first, else any by its dictionary and size), finds its corners, says whether it's held still |
 | `session_io.py` | Reads a recording, lines the cameras up in time, reads frames by number, writes videos |
 | `keypoints.py` | The 75 points (33 body, 21 per hand) and how they connect |
 

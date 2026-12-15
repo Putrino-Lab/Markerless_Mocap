@@ -9,6 +9,12 @@ Start it by double-clicking "Start Mocap.bat" in the repo folder, or from a Mini
 It opens http://127.0.0.1:8765 in the browser. Keep the black window open while you work;
 closing it closes the app. Only this computer can reach the page.
 
+The page has two parts. Capture: the cameras (live pictures, frame timing, exposure), the
+calibration recordings with the board found live, and the FMA-UE/ARAT task recorder, with the
+skeleton drawn live on the pictures (processing/live_tracker.py). Process & Playback:
+calibrating, the boxes around the participant (drawn on the page), processing, and each take's
+viewer inside the page.
+
 The cameras' live pictures are on the right of the page. While they're on, the cameras keep
 running (acquisition/camera_service.py) and each Start/Stop of a task saves one take, so a
 take starts the moment Start is pressed.
@@ -47,7 +53,12 @@ import session as ses  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 STATIC_FILES = {"app.js": "text/javascript; charset=utf-8", "style.css": "text/css; charset=utf-8",
-                "guide.html": "text/html; charset=utf-8"}
+                "guide.html": "text/html; charset=utf-8", "icon.svg": "image/svg+xml"}
+# what a take's processed folder may serve to the page (the viewer, its data and videos, the summary)
+TAKE_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+              ".mp4": "video/mp4", ".txt": "text/plain; charset=utf-8", ".csv": "text/csv; charset=utf-8",
+              ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg"}
+RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 RECORDING_PARSERS = ("record", "aim")
 READY = re.compile(r"Camera service ready on 127\.0\.0\.1:(\d+)")
 LABEL = re.compile(r"^cam\d+$")
@@ -215,6 +226,7 @@ class Cameras:
             m = READY.search(text)
             if m:
                 self.port, self.state = int(m.group(1)), "on"
+                threading.Thread(target=self.app.tracker.sync, daemon=True).start()
         for line in quiet.flush():
             self.app._log(f"[cameras] {line}")
         rc = proc.wait()
@@ -295,6 +307,7 @@ class Cameras:
 
     def stop(self, wait=True):
         proc = self.proc
+        self.app.tracker.stop()
         if proc is None or proc.poll() is not None:
             self.state = "off" if self.state != "failed" else self.state
             return
@@ -317,7 +330,164 @@ class Cameras:
     def view(self):
         s = self.status() or {}
         return dict(state=self.state, error=self.error, cameras=s.get("cameras", []), take=s.get("take"),
-                    free_minutes=s.get("free_minutes"), lines=list(self.lines)[-8:])
+                    sync=s.get("sync"), free_minutes=s.get("free_minutes"), lines=list(self.lines)[-8:])
+
+
+class LiveTracker:
+    """processing/live_tracker.py: the skeleton and the board on the live pictures. It runs while the
+    cameras are on and something is asked of it (the skeleton, the board); the page shows the newest
+    result per camera."""
+
+    def __init__(self, app):
+        self.app = app
+        self.proc = None
+        self.state = "off"                  # off, starting, on, failed
+        self.opts = dict(skeleton=False, board=False, model="practice" if app.settings.simulate else "holistic",
+                         rate=5)
+        self.forced_board = False           # board detection turned on for a calibration recording
+        self.latest = {}
+        self.board = None
+        self.stats = None
+        self.error = None
+        self.lock = threading.Lock()
+
+    def running(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def wanted(self):
+        return self.opts["skeleton"] or self.opts["board"] or self.forced_board
+
+    def want(self, **opts):
+        with self.lock:
+            for k in ("skeleton", "board"):
+                if k in opts:
+                    self.opts[k] = bool(opts[k])
+            if opts.get("model") in ("holistic", "pose", "practice"):
+                self.opts["model"] = opts["model"]
+            if opts.get("rate"):
+                self.opts["rate"] = min(max(float(opts["rate"]), 1.0), 15.0)
+            if opts.get("model") or opts.get("rate"):
+                self.error = None
+        self._send(dict(self._effective(), board_reset=bool(opts.get("board_reset"))))
+        if opts.get("board_reset"):
+            self.board = None
+        self.sync()
+
+    def _effective(self):
+        return dict(self.opts, board=self.opts["board"] or self.forced_board)
+
+    def force_board(self, on):
+        self.forced_board = on
+        self._send(self._effective())
+        self.sync()
+
+    def sync(self):
+        """Start or stop to match what's wanted and whether the cameras are on."""
+        if self.wanted() and self.app.cams.state == "on" and not self.running():
+            self.start()
+        elif (not self.wanted() or self.app.cams.state != "on") and self.running():
+            self.stop()
+
+    def start(self):
+        cams = self.app.cams
+        st = self.app.settings
+        cmd = dict(env="process", script="processing/live_tracker.py",
+                   args=["--port", str(cams.port), "--model", self.opts["model"], "--rate", f"{self.opts['rate']:g}"])
+        line, shell = ses.command_line(st, cmd)
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", MOCAP_SERVICE_TOKEN=cams.token)
+        kw = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.PIPE, cwd=str(ses.REPO),
+                  env=env, shell=shell)
+        if os.name == "nt":
+            kw["creationflags"] = subprocess.CREATE_NO_WINDOW
+        else:
+            kw["start_new_session"] = True
+        self.latest, self.stats, self.state, self.error = {}, None, "starting", None
+        self.app._log(f"[live] {ses.now()} starting the live view's tracking ({self.opts['model']})\n$ "
+                      f"{line if isinstance(line, str) else subprocess.list2cmdline(line)}")
+        try:
+            self.proc = subprocess.Popen(line, **kw)
+        except OSError as e:
+            self.state, self.error = "failed", f"Couldn't start the live tracking: {e}"
+            return
+        self._send(self._effective())
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+
+    def _send(self, opts):
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.stdin.write((json.dumps(opts) + "\n").encode())
+            proc.stdin.flush()
+        except OSError:
+            pass
+
+    def _read(self, proc):
+        quiet = LineLimiter(limit=500)
+        tail = deque(maxlen=12)
+        for raw in iter(proc.stdout.readline, b""):
+            text = raw.decode("utf-8", "replace").rstrip("\r\n")
+            kind, _, rest = text.partition(" ")
+            try:
+                if kind == "LIVE":
+                    d = json.loads(rest)
+                    d["got"] = time.time()
+                    self.latest[d["cam"]] = d
+                    self.state = "on"
+                    continue
+                if kind == "STATS":
+                    self.stats = json.loads(rest)
+                    self.state = "on"
+                    if self.stats.get("error"):
+                        self.error = self.stats["error"]
+                    continue
+                if kind == "BOARD":
+                    self.board = json.loads(rest)
+                    if self.board and self.app.state is not None:
+                        with self.app.lock:
+                            if self.app.state is not None:
+                                ses.set_board(self.app.settings, self.app.state, self.board)
+            except (ValueError, KeyError):
+                pass
+            if text.startswith("TRACKER ready"):
+                self.state = "on"
+            elif text.startswith("TRACKER problem: "):
+                self.error = text[len("TRACKER problem: "):]
+            tail.append(text)
+            for line in quiet.feed(text):
+                self.app._log(f"[live] {line}")
+        rc = proc.wait()
+        if self.proc is proc:
+            if rc not in (0, None) and self.state != "off" and self.app.cams.state == "on":
+                self.state = "failed"
+                self.error = self.error or ("The live tracking stopped: " + " ".join(list(tail)[-3:]))
+            else:
+                self.state = "off"
+            self.latest = {}
+            self.app._log(f"[live] stopped (exit {rc})")
+
+    def stop(self):
+        proc = self.proc
+        if proc is None:
+            return
+        self.state = "off"
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+        self.latest = {}
+
+    def view(self):
+        return dict(state=self.state, opts=self._effective(), forced_board=self.forced_board, stats=self.stats,
+                    error=self.error, board=self.board)
+
+    def live(self):
+        now = time.time()
+        return dict(tracker=self.view(), cams={k: v for k, v in list(self.latest.items()) if now - v["got"] < 1.5})
 
 
 def kill_tree(proc):
@@ -344,6 +514,7 @@ class App:
         self.open_files = open_files
         self.opened = []                    # what was opened (for tests)
         self.cams = Cameras(self)
+        self.tracker = LiveTracker(self)
 
     # ---------------------------------------------------------------- sessions
     def new_session(self, study_id, visit, tests, operator="", patient=None, name=""):
@@ -401,6 +572,7 @@ class App:
 
     def _cameras_gone(self):
         """The camera service stopped. A take that was recording is kept if anything was saved."""
+        self.tracker.stop()
         with self.lock:
             take = self.take
             self.take = None
@@ -558,6 +730,13 @@ class App:
             say("Aiming done." if job.stop_requested else "The cameras stopped.")
             return out, 0 if job.stop_requested else 1
         folder = self.settings.recordings_dir / f"{datetime.now():%Y-%m-%d_%H%M%S}_{cmd['folder_label']}"
+        self.tracker.force_board(True)          # the page shows the board found, still or moving
+        try:
+            return self._timed_recording(job, cmd, folder, out, say)
+        finally:
+            self.tracker.force_board(False)
+
+    def _timed_recording(self, job, cmd, folder, out, say):
         try:
             self.cams.request("POST", "/start", dict(folder=str(folder), seconds=cmd["seconds"]))
         except ValueError as e:
@@ -651,6 +830,117 @@ class App:
             self.state["floor_seconds"] = s
             ses.save(self.settings, self.state)
 
+    # ---------------------------------------------------------------- live view, exposure, board
+    def live_options(self, body):
+        self.tracker.want(**{k: body[k] for k in ("skeleton", "board", "model", "rate", "board_reset") if k in body})
+        if self.state is not None:
+            self._log(f"[live] {ses.now()} options {self.tracker.view()['opts']}")
+
+    def exposure(self, action, kind=None, value=None):
+        with self.lock:
+            if self.take is not None:
+                raise ValueError("Stop the take that's recording first.")
+        res = self.cams.request("POST", "/exposure", dict(action=action, kind=kind, value=value), timeout=25)
+        self.cams.status(fresh=True)
+        self._log(f"[exposure] {ses.now()} {action} {kind or 'all'} {value or ''}: "
+                  + ", ".join(f"{c['label']} {c['color']}" for c in res["cameras"]))
+        return res
+
+    def board_size(self, square_mm, marker_mm=None):
+        with self.lock:
+            self._need_session()
+            ses.set_board_size(self.settings, self.state, square_mm, marker_mm)
+            self._log(f"[board] {ses.now()} square {square_mm} mm")
+
+    # ---------------------------------------------------------------- boxes around the participant, in the page
+    def regions_take(self):
+        """The take the boxes are drawn on (the session's longest), its cameras and any boxes saved."""
+        self._need_session()
+        take = ses.longest_take(self.state)
+        if take is None:
+            raise ValueError("Record a take first.")
+        folder = Path(take["folder"])
+        meta = json.loads((folder / "session.json").read_text())
+        src = Path(self.state["regions_from"]) / "regions.json" if self.state.get("regions_from") else None
+        saved = {}
+        for path in (src, folder / "regions.json"):
+            if path and path.exists():
+                data = json.loads(path.read_text())
+                saved = data.get("regions", data)
+                break
+        cams = [dict(label=c["label"], width=(c.get("profile") or {}).get("width"),
+                     height=(c.get("profile") or {}).get("height")) for c in meta["cameras"]]
+        return take, folder, meta, cams, saved
+
+    def region_frame(self, label):
+        """A JPEG from the middle of the longest take, straight out of the .mjpeg (no re-encoding)."""
+        with self.lock:
+            take, folder, meta, cams, saved = self.regions_take()
+        cam = next((c for c in meta["cameras"] if c["label"] == label), None)
+        if cam is None:
+            raise ValueError("No such camera in that take.")
+        import csv as _csv
+        with open(folder / cam["frames_csv"], newline="") as f:
+            rows = list(_csv.DictReader(f))
+        if not rows:
+            raise ValueError("That camera saved no frames in this take.")
+        row = rows[len(rows) // 2]
+        with open(folder / cam["video_file"], "rb") as f:
+            f.seek(int(row["byte_offset"]))
+            return f.read(int(row["byte_length"]))
+
+    def save_regions(self, regions):
+        with self.lock:
+            take, folder, meta, cams, saved = self.regions_take()
+            labels = [c["label"] for c in cams]
+            clean, lines = {}, []
+            for label in labels:
+                box = (regions or {}).get(label)
+                cam = next(c for c in cams if c["label"] == label)
+                if box:
+                    x0, y0, x1, y1 = (int(round(float(v))) for v in box)
+                    w, h = cam["width"] or 10 ** 5, cam["height"] or 10 ** 5
+                    x0, x1 = sorted((min(max(x0, 0), w), min(max(x1, 0), w)))
+                    y0, y1 = sorted((min(max(y0, 0), h), min(max(y1, 0), h)))
+                    if x1 - x0 < 40 or y1 - y0 < 40:
+                        raise ValueError(f"The box for {label} is too small: drag around the participant's whole reach.")
+                    clean[label] = [x0, y0, x1, y1]
+                    lines.append(f"  {label}: box {x0},{y0} to {x1},{y1}")
+                else:
+                    lines.append(f"  {label}: whole picture")
+            (folder / "regions.json").write_text(json.dumps(
+                {"regions": clean, "note": "boxes (x0, y0, x1, y1 in pixels) MediaPipe looks inside; "
+                                           "drawn in the mocap app"}, indent=2))
+            text = "Saved the boxes:\n" + "\n".join(lines)
+            res = ses.parse("regions", text, 0, dict(args=[str(folder)]), self.state)
+            ses.apply(self.settings, self.state, "regions", [res])
+            self._log(f"[regions] {ses.now()} drawn in the page on {folder.name}\n{text}")
+            return res
+
+    # ---------------------------------------------------------------- a take's processed files, for the page
+    def take_file(self, test, take_id, rel):
+        with self.lock:
+            self._need_session()
+            take = ses.find_take(self.state, test, take_id)
+        if not take.get("folder"):
+            raise ValueError("That take has no recording.")
+        base = (Path(take["folder"]) / "processed").resolve()
+        path = (base / rel).resolve()
+        if base not in path.parents or path.suffix.lower() not in TAKE_TYPES or not path.is_file():
+            raise ValueError("not found")
+        return path
+
+    def viewers(self):
+        """[(test, take id)] of the takes with a viewer to show."""
+        if self.state is None:
+            return []
+        out = []
+        for test in self.state["tests"]:
+            for k in ses.takes(self.state, test):
+                if k.get("folder") and (Path(k["folder"]) / "processed" / "viewer.html").exists():
+                    out.append(f"{test}|{k['id']}")
+        return out
+
     # ---------------------------------------------------------------- opening files
     def open(self, what, test=None, take_id=None):
         with self.lock:
@@ -694,7 +984,8 @@ class App:
                         scores=ses.scores_view(st) if st else {},
                         recent=[] if st else ses.recent_sessions(self.settings),
                         job=self.job.view() if self.job else None,
-                        take=take, cameras=self.cams.view())
+                        take=take, cameras=self.cams.view(), live=self.tracker.view(), viewers=self.viewers(),
+                        board_needs_size=bool(st and ses.board_needs_size(st)))
 
     def shutdown(self):
         if self.take is not None:
@@ -706,6 +997,7 @@ class App:
             self.stop()
             time.sleep(1)
             self._kill(self.job)
+        self.tracker.stop()
         self.cams.stop()
 
     def _log(self, text):
@@ -738,6 +1030,54 @@ def make_handler(app, port):
         def _host_ok(self):
             return self.headers.get("Host", "") in allowed_hosts
 
+        def _token_ok(self, token):
+            return secrets.compare_digest(token or "", app.token)
+
+        def _send_file(self, path):
+            """A file, with byte ranges (the viewer seeks in its videos)."""
+            size = path.stat().st_size
+            ctype = TAKE_TYPES[path.suffix.lower()]
+            start, end, code = 0, size - 1, 200
+            m = RANGE.match(self.headers.get("Range", "").strip())
+            if m and size:
+                a, b = m.groups()
+                if a:
+                    start, end = int(a), min(int(b), size - 1) if b else size - 1
+                elif b:
+                    start, end = max(size - int(b), 0), size - 1
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                code = 206
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Cache-Control", "no-store")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    try:
+                        self.wfile.write(chunk)
+                    except (ConnectionError, OSError):
+                        return                      # the viewer moved on (seeking): fine
+                    left -= len(chunk)
+
+        def do_HEAD(self):
+            self.do_GET()
+
         def do_GET(self):
             if not self._host_ok():
                 return self._send(403, {"error": "forbidden"})
@@ -752,9 +1092,44 @@ def make_handler(app, port):
                 return self._send(200, app.snapshot())
             if path == "/api/protocols":
                 return self._send(200, protocols.for_page())
+            q = parse_qs(url.query)
+            if path == "/api/live":                       # the newest skeleton/board per camera
+                if not self._token_ok(q.get("token", [""])[0]):
+                    return self._send(403, {"error": "forbidden"})
+                return self._send(200, app.tracker.live())
+            if path == "/api/regions":
+                if not self._token_ok(q.get("token", [""])[0]):
+                    return self._send(403, {"error": "forbidden"})
+                try:
+                    with app.lock:
+                        take, folder, meta, cams, saved = app.regions_take()
+                    return self._send(200, dict(take=dict(test=take["test"], id=take["id"], folder=folder.name,
+                                                          duration_s=take["duration_s"]),
+                                                cams=cams, regions=saved))
+                except (ValueError, OSError, KeyError) as e:
+                    return self._send(400, {"error": str(e).strip("'")})
+            if path.startswith("/api/regionframe/"):
+                if not self._token_ok(q.get("token", [""])[0]):
+                    return self._send(403, {"error": "forbidden"})
+                label = path[len("/api/regionframe/"):].removesuffix(".jpg")
+                if not LABEL.match(label):
+                    return self._send(404, {"error": "no such camera"})
+                try:
+                    return self._send(200, app.region_frame(label), "image/jpeg")
+                except (ValueError, OSError, KeyError) as e:
+                    return self._send(404, {"error": str(e).strip("'")})
+            if path.startswith("/take/"):                 # /take/<token>/<test>/<take id>/<file in processed>
+                parts = path.split("/", 5)
+                if len(parts) < 6 or not self._token_ok(parts[2]):
+                    return self._send(403, {"error": "forbidden"})
+                from urllib.parse import unquote
+                try:
+                    f = app.take_file(unquote(parts[3]), unquote(parts[4]), unquote(parts[5]))
+                except ValueError:
+                    return self._send(404, {"error": "not found"})
+                return self._send_file(f)
             if path.startswith("/api/preview/"):         # a live picture: needs the page's token
-                q = parse_qs(url.query)
-                if not secrets.compare_digest(q.get("token", [""])[0], app.token):
+                if not self._token_ok(q.get("token", [""])[0]):
                     return self._send(403, {"error": "forbidden"})
                 label = path[len("/api/preview/"):].removesuffix(".jpg")
                 if not LABEL.match(label):
@@ -813,6 +1188,15 @@ def make_handler(app, port):
                     app.set_floor(body["seconds"])
                 elif action == "open":
                     app.open(body["what"], body.get("test"), body.get("take"))
+                elif action == "live":
+                    app.live_options(body)
+                elif action == "exposure":
+                    answer = app.exposure(body.get("action", ""), body.get("kind"), body.get("value"))
+                elif action == "board_size":
+                    app.board_size(body.get("square_mm"), body.get("marker_mm"))
+                elif action == "regions":
+                    res = app.save_regions(body.get("regions") or {})
+                    answer = dict(status=res["status"], summary=res["summary"])
                 else:
                     return self._send(404, {"error": f"no action {action}"})
                 self._send(200, answer)

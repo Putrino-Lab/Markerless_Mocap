@@ -95,3 +95,38 @@ def test_refuses_what_it_should(service):
     meta = json.loads((folder / "session.json").read_text())
     assert meta["stop_reason"] == "the app closed" and meta["cameras"][0]["frames_written"] > 0
     proc.stdin = open(os.devnull, "wb")      # the fixture closes it again
+
+
+def test_timing_and_exposure(service):
+    """The live timing the app's camera panel shows, and the exposure button, on pretend cameras."""
+    call, proc, out = service
+    time.sleep(1.2)
+    s = call("GET", "/status")
+    assert s["sync"]["mode"] == "software" and s["sync"]["period_ms"] == pytest.approx(33.3, abs=0.1)
+    for c in s["cameras"]:
+        assert c["age_ms"] is not None and c["age_ms"] < 200 and c["nominal_fps"] == 30
+        assert c["color"]["auto_exposure"] is True and c["dropped_3s"] <= 2
+    assert s["cameras"][0]["offset_ms"] == 0.0 and abs(s["cameras"][1]["offset_ms"]) <= 16.7
+    assert 0 <= s["sync"]["spread_ms"] <= 33.4
+
+    res = call("POST", "/exposure", {"action": "set", "value": 78})
+    assert {c["color"]["exposure"] for c in res["cameras"]} == {78} and not res["problems"]
+    assert all(c["color"]["auto_exposure"] is False for c in call("GET", "/status")["cameras"])
+    res = call("POST", "/exposure", {"action": "lock", "settle_s": 0.2})       # back to the room's value, fixed
+    assert {(c["color"]["auto_exposure"], c["color"]["exposure"]) for c in res["cameras"]} == {(False, 156)}
+    res = call("POST", "/exposure", {"action": "auto"})
+    assert all(c["color"]["auto_exposure"] for c in res["cameras"])
+    call("POST", "/start", {"folder": str(out / "t1")})
+    with pytest.raises(urllib.error.HTTPError) as e:                           # never during a take
+        call("POST", "/exposure", {"action": "lock"})
+    assert e.value.code == 400
+    call("POST", "/stop")
+
+
+def test_offsets_wrap_round_the_frame():
+    sys.path.insert(0, str(ROOT / "acquisition"))
+    import camera_service
+    T = 1 / 30
+    offs, spread = camera_service.offsets_ms([0.001, 0.032, 0.0045, None], T)
+    assert offs[0] == 0.0 and offs[1] == pytest.approx(-2.3, abs=0.05) and offs[2] == pytest.approx(3.5)
+    assert offs[3] is None and spread == pytest.approx(5.8, abs=0.05)

@@ -3,36 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mocap session</title>
+<title>Mocap</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body data-token="{{TOKEN}}">
-<header>
-  <div class="brand">Mocap session</div>
+<header class="topbar">
+  <div class="brand"><img src="/static/icon.svg" alt="" width="26" height="26"><span id="app-name">Mocap</span><span class="sub">ARC markerless motion capture</span></div>
+  <nav class="modes" id="modes" hidden>
+    <button type="button" data-mode="capture">Capture</button>
+    <button type="button" data-mode="process">Process &amp; Playback</button>
+  </nav>
   <div id="session-chip"></div>
-  <div class="header-actions">
-    <button class="ghost" id="btn-details" type="button" hidden>Participant details</button>
+  <div class="top-actions">
+    <span id="practice" hidden>PRACTICE · pretend cameras</span>
+    <button class="ghost" id="btn-details" type="button" hidden>Participant</button>
+    <button class="ghost" id="btn-keys" type="button" title="Keyboard shortcuts (?)">Keys</button>
     <button class="ghost" id="btn-guide" type="button">How this works</button>
     <button class="ghost" id="btn-switch" type="button" hidden>Switch session</button>
   </div>
 </header>
-<div id="practice" hidden>Practice mode: pretend cameras. Nothing here is real data.</div>
-<main>
-  <section id="start" hidden></section>
-  <section id="work" hidden>
-    <nav id="steps" aria-label="Session steps"></nav>
-    <div id="panel"></div>
-    <aside id="live" aria-label="Live camera view">
-      <div class="card live-card">
-        <div id="live-head"></div>
-        <div id="rec-banner" hidden></div>
-        <div id="tiles"></div>
-        <div id="live-foot"></div>
-      </div>
-    </aside>
+
+<section id="start" hidden></section>
+
+<main id="capture" class="shell" hidden>
+  <aside class="side left">
+    <section class="panel"><header>Session</header><div class="steps" id="flow"></div></section>
+    <section class="panel"><header>Cameras <span class="grow"></span><span id="cams-pill"></span></header><div class="body" id="cams"></div></section>
+    <section class="panel"><header>Live tracking <span class="grow"></span><span id="live-pill"></span></header><div class="body" id="overlays"></div></section>
+  </aside>
+  <section class="stage">
+    <div id="rec-bar"></div>
+    <div id="grid"></div>
+    <div id="stage-foot"></div>
+  </section>
+  <aside class="side right" id="ctx"></aside>
+</main>
+
+<main id="process" class="shell" hidden>
+  <aside class="side left">
+    <section class="panel"><header>After the session</header><div class="steps" id="after"></div></section>
+    <section class="panel"><header>Takes <span class="grow"></span><span id="takes-count" class="hint"></span></header><div class="take-list" id="take-list"></div></section>
+    <section class="panel"><header>Files</header><div class="files" id="files"></div></section>
+  </aside>
+  <section class="stage" id="proc-main">
+    <div class="proc-head" id="proc-head"></div>
+    <div class="proc-body" id="proc-body"></div>
   </section>
 </main>
-<footer id="footer"></footer>
+
+<div id="modal" class="modal-back" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/static/app.js"></script>
 </body>

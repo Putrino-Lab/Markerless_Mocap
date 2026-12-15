@@ -81,8 +81,9 @@ class KinectCamera(CameraBase):
                 raise SystemExit(f"{self.label} (Azure Kinect) is set to follow the trigger, but nothing is plugged "
                                  "into its Sync in jack. Plug in the cable from the trigger box, or run "
                                  "acquisition\\configure_sync.py standalone.")
+        self._sync_exposure_us = sync.get("exposure_us")
         self.color_settings = color_settings.apply_kinect(self.k4a, color_settings.load()["kinect"],
-                                                          sync_exposure_us=sync.get("exposure_us"))
+                                                          sync_exposure_us=self._sync_exposure_us)
         self.exposure_us = self.color_settings.get("exposure_us")
         for p in self.color_settings.get("problems", []):
             print(f"Note: {self.label} didn't accept a colour setting ({p}).")
@@ -136,6 +137,14 @@ class KinectCamera(CameraBase):
         out["exposure_us"] = self.exposure_us
         out["color_settings"] = self.color_settings
         return out
+
+    def read_color(self):
+        return color_settings.read_kinect(self.k4a)
+
+    def apply_color(self, settings):
+        self.color_settings = color_settings.apply_kinect(self.k4a, settings, sync_exposure_us=self._sync_exposure_us)
+        self.exposure_us = self.color_settings.get("exposure_us")
+        return self.color_settings
 
     def read_factory_intrinsics(self):
         try:

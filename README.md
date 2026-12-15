@@ -32,7 +32,7 @@ The goal is to measure arm, forearm and finger movement while a patient does the
 
 We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_works.md](docs/how_it_works.md) walks through every step: how MediaPipe is called, calibration, triangulation, filtering and angles, with the checks against FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why we moved away from FreeMoCap.
 
-**On session day,** double-click **`Start Mocap.bat`**: the [mocap app](docs/using_the_app.md) runs every step with buttons, from checking the cameras to the results, with the cameras' live view in the page. It records the FMA-UE (and the ARAT) task by task, with as many takes per task as needed and the PT's scores for each take, and writes one labelled joint-angle file per take. It saves the session as it goes so anyone can pick it up. [docs/session_day.md](docs/session_day.md) has the same steps as commands.
+**On session day,** double-click **`Start Mocap.bat`**: the [mocap app](docs/using_the_app.md) runs every step with buttons, from checking the cameras to the results: a dark page with **Capture** (live pictures with the skeleton and the calibration board drawn on them, each camera's timing and exposure, the FMA-UE/ARAT recorder) and **Process & Playback** (calibration, boxes, processing, and each take's viewer inside the page). It records the FMA-UE (and the ARAT) task by task, with as many takes per task as needed and the PT's scores for each take, and writes one labelled joint-angle file per take. It saves the session as it goes so anyone can pick it up. [docs/session_day.md](docs/session_day.md) has the same steps as commands.
 
 ## What's here
 
@@ -111,6 +111,7 @@ Then open `<recording folder>\processed\viewer.html`. MediaPipe takes 1.5-2.5 ho
 | Recording from Orbbec Femto Mega | Working (tested Nov 2026, 2 cameras, 1080p30) |
 | Recording from Azure Kinect DK | Found and labelled cam3 (Dec 2026); first recording pending |
 | Mocap app: task-by-task FMA-UE/ARAT takes, PT scores, live view | Working with simulated cameras (tests); first real session pending |
+| App, Dec 2026 page: live 2D skeleton and board finder, camera timing, exposure button, boxes and viewer in the page | Working with simulated cameras (tests); not yet tried on the Femtos and Kinect |
 | Recording check, video export, flash-drive rescue | Working |
 | Triangulation | Working; matches FreeMoCap to 0.0002 mm on the same 2D points |
 | Calibration for 2-4 mixed cameras | Working; on the Nov 24 recording it matches the calibration made then to 0.01° and under 1 mm. Tested on 3 synthetic cameras |

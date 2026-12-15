@@ -73,7 +73,7 @@ def load_board(path=DEFAULT_BOARD):
     board = a.CharucoBoard((b["squares_x"], b["squares_y"]), float(b["square_length_mm"]),
                            float(b["marker_length_mm"]), dictionary)
     if hasattr(board, "setLegacyPattern"):
-        board.setLegacyPattern(False)
+        board.setLegacyPattern(bool(b.get("legacy_pattern", False)))   # only matters with an even number of rows
     corners = np.asarray(board.getChessboardCorners(), float).reshape(-1, 3)
     return {"board": board, "corners": corners, "square": float(b["square_length_mm"]),
             "nx": b["squares_x"] - 1, "ny": b["squares_y"] - 1, "name": b.get("name", Path(path).stem), "file": b}

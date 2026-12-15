@@ -150,6 +150,53 @@ def apply_kinect(k4a, s, sync_exposure_us=None):
     return applied
 
 
+def read_orbbec(device, ob):
+    """What one Orbbec camera is using now: {auto_exposure, exposure, gain, auto_white_balance,
+    white_balance}. With automatic exposure on, exposure is the value the camera picked."""
+    out = {}
+    for key in ("auto_exposure", "auto_white_balance"):
+        try:
+            out[key] = bool(device.get_bool_property(_prop(ob, key)))
+        except Exception:                            # noqa: BLE001
+            pass
+    for key in ("exposure", "gain", "white_balance"):
+        try:
+            out[key] = int(device.get_int_property(_prop(ob, key)))
+        except Exception:                            # noqa: BLE001
+            pass
+    return out
+
+
+KINECT_ATTRS = (("exposure_mode_auto", "auto_exposure"), ("exposure", "exposure_us"), ("gain", "gain"),
+                ("whitebalance_mode_auto", "auto_white_balance"), ("whitebalance", "white_balance"))
+
+
+def read_kinect(k4a):
+    """The same for an Azure Kinect (pyk4a); exposure in microseconds."""
+    out = {}
+    for attr, key in KINECT_ATTRS:
+        try:
+            v = getattr(k4a, attr)
+            out[key] = bool(v) if key.startswith("auto") else int(v)
+        except Exception:                            # noqa: BLE001
+            pass
+    return out
+
+
+def locked(kind, readings):
+    """The fixed settings for every camera of one kind, from what each picked on automatic: the
+    median, so the cameras of a kind keep the same shutter time (and stay in step)."""
+    def med(key):
+        vals = sorted(r[key] for r in readings if r.get(key) is not None)
+        return vals[len(vals) // 2] if vals else None
+
+    if kind == "kinect":
+        wb = med("white_balance")
+        return {"auto": False, "exposure_us": med("exposure_us"), "gain": med("gain"),
+                "white_balance": None if wb is None else int(round(wb / 10.0) * 10)}   # the Kinect wants tens
+    return {"auto": False, "exposure": med("exposure"), "gain": med("gain"), "white_balance": med("white_balance")}
+
+
 def describe(s):
     o, k = s["orbbec"], s["kinect"]
     lines = ["Colour settings applied at the start of every recording:"]
