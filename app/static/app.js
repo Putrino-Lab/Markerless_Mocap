@@ -4,7 +4,8 @@
 // Everything comes from the app (app/mocap_app.py): /api/state about every 0.7 s, /api/live
 // (the live skeleton and board) several times a second while the live tracking is on.
 
-const APP_NAME = "ARC Mocap";        // the system's name on the page: change it here
+const APP_NAME = "ARCHIE";                              // the system's name on the page
+const APP_LONG = "ARC Holistic Impairment Evaluator";   // what the letters stand for
 const TOKEN = document.body.dataset.token;
 let S = null;            // the app's state, from /api/state
 let P = null;            // the tests (FMA-UE, ARAT): their tasks, items and score choices
@@ -153,6 +154,7 @@ function render() {
   if (!S) return;
   $("practice").hidden = !S.app.simulate;
   $("app-name").textContent = APP_NAME;
+  $("app-long").textContent = APP_LONG;
   const have = !!S.session;
   $("start").hidden = have; $("modes").hidden = !have; $("btn-switch").hidden = !have; $("btn-details").hidden = !have;
   $("btn-keys").hidden = !have;
@@ -199,7 +201,7 @@ function renderStart() {
     el.dataset.drawn = "1";
     el.innerHTML = `
     <div class="hero"><img src="/static/icon.svg" alt="" width="46" height="46"><div><h1>${esc(APP_NAME)}</h1>
-      <p>Markerless motion capture for the FMA-UE and ARAT at the Abilities Research Center.</p></div></div>
+      <p>${esc(APP_LONG)} · markerless motion capture for the FMA-UE and ARAT at the Abilities Research Center</p></div></div>
     <div class="card">
       <h2>Start a session</h2>
       <fieldset><legend>Participant</legend>

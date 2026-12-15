@@ -1,4 +1,6 @@
-# The mocap app
+# ARCHIE, the mocap app
+
+ARCHIE is the ARC Holistic Impairment Evaluator: the app that runs a session.
 
 The app runs a whole session with buttons, so anyone can do it: a PT, an RA, a student,
 or whoever takes over this project. It does exactly what the command-line steps in
@@ -9,14 +11,20 @@ The step-by-step guide for the person running a session is inside the app: the
 
 ## Starting it
 
-Double-click **`Start Mocap.bat`** in the repository folder. A black window opens, then
+Double-click the **ARCHIE** shortcut on the desktop or in the Start menu (or **`Start ARCHIE.bat`** in
+the repository folder). A black window opens, then
 the app in the browser at http://127.0.0.1:8765. Keep the black window open; closing it
 closes the app. Only this computer can reach the page.
 
-For a desktop shortcut: right-click `Start Mocap.bat`, **Send to**, **Desktop (create shortcut)**,
-and rename the shortcut "Start Mocap".
+**Shortcuts:** double-click `make_shortcuts.bat` once on each laptop. It puts **ARCHIE** and
+**ARCHIE Practice** on the desktop and an ARCHIE folder in the Start menu (with **Update ARCHIE**);
+right-click one there and **Pin to taskbar** to have it one click away. Run it again if the
+repository folder moves.
 
-**Practice mode:** `Practice Mocap.bat` runs the whole session with pretend cameras and quick
+**Getting the newest version:** **Update ARCHIE** (or `Update ARCHIE.bat`) downloads the newest code
+for the branch the laptop is on from GitHub. It never uploads anything and never adds files.
+
+**Practice mode:** `Practice ARCHIE.bat` (the **ARCHIE Practice** shortcut) runs the whole session with pretend cameras and quick
 practice versions of calibration and processing (`app/practice/`). Its data goes to
 `Documents\mocap-practice`, separate from real recordings. Use it to train someone new.
 

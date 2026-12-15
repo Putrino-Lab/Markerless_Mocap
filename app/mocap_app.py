@@ -1,7 +1,9 @@
-"""The mocap app: a page with a button for every step of a session, from checking the
-cameras to the processed results, for anyone running a session (a PT, an RA, a student).
+"""ARCHIE (the ARC Holistic Impairment Evaluator), the mocap app: a page with a button for every
+step of a session, from checking the cameras to the processed results, for anyone running a
+session (a PT, an RA, a student).
 
-Start it by double-clicking "Start Mocap.bat" in the repo folder, or from a Miniforge Prompt:
+Start it with the ARCHIE shortcut (make_shortcuts.bat makes it) or "Start ARCHIE.bat" in the repo
+folder, or from a Miniforge Prompt:
 
     conda activate mocap-capture
     python app\\mocap_app.py

@@ -32,13 +32,13 @@ The goal is to measure arm, forearm and finger movement while a patient does the
 
 We call MediaPipe directly instead of going through FreeMoCap. [docs/how_it_works.md](docs/how_it_works.md) walks through every step: how MediaPipe is called, calibration, triangulation, filtering and angles, with the checks against FreeMoCap. [docs/why_our_own_pipeline.md](docs/why_our_own_pipeline.md) explains why we moved away from FreeMoCap.
 
-**On session day,** double-click **`Start Mocap.bat`**: the [mocap app](docs/using_the_app.md) runs every step with buttons, from checking the cameras to the results: a dark page with **Capture** (live pictures with the skeleton and the calibration board drawn on them, each camera's timing and exposure, the FMA-UE/ARAT recorder) and **Process & Playback** (calibration, boxes, processing, and each take's viewer inside the page). It records the FMA-UE (and the ARAT) task by task, with as many takes per task as needed and the PT's scores for each take, and writes one labelled joint-angle file per take. It saves the session as it goes so anyone can pick it up. [docs/session_day.md](docs/session_day.md) has the same steps as commands.
+**On session day,** double-click the **ARCHIE** shortcut (or **`Start ARCHIE.bat`**): [ARCHIE](docs/using_the_app.md), the ARC Holistic Impairment Evaluator, runs every step with buttons, from checking the cameras to the results: a dark page with **Capture** (live pictures with the skeleton and the calibration board drawn on them, each camera's timing and exposure, the FMA-UE/ARAT recorder) and **Process & Playback** (calibration, boxes, processing, and each take's viewer inside the page). It records the FMA-UE (and the ARAT) task by task, with as many takes per task as needed and the PT's scores for each take, and writes one labelled joint-angle file per take. It saves the session as it goes so anyone can pick it up. [docs/session_day.md](docs/session_day.md) has the same steps as commands.
 
 ## What's here
 
 | Folder | What it does |
 |---|---|
-| `app/` | The mocap app: a button for every step of a session (`Start Mocap.bat`, `Practice Mocap.bat`) |
+| `app/` | The mocap app: a button for every step of a session (`Start ARCHIE.bat`, `Practice ARCHIE.bat`; `make_shortcuts.bat` puts them on the desktop and in the Start menu; `Update ARCHIE.bat` gets the newest code) |
 | `acquisition/` | Find cameras, record from all of them at once, check a recording, export videos |
 | `processing/` | Calibrate, run MediaPipe, build and filter the 3D skeleton, joint angles, viewer and demo video |
 | `hardware/` | The Arduino trigger box for hardware sync (sketch and wiring) |
