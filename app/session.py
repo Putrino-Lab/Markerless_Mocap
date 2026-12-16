@@ -903,6 +903,34 @@ def parse_regions(text, rc, cmd, state):
                    regions_from=cmd.get("args", [None])[0])
 
 
+def parse_auto_regions(text, rc, cmd, state):
+    """auto_regions.py: suggested boxes, for the page to show (nothing is saved until Save boxes)."""
+    boxes = re.findall(r"^BOX (cam\d+) (\d+) (\d+) (\d+) (\d+) from (\d+) of (\d+) frames", text, re.M)
+    none = re.findall(r"^NONE (cam\d+)", text, re.M)
+    details = [f"{c}: box {x0},{y0} to {x1},{y1} (participant in {u} of {n} frames looked at)"
+               for c, x0, y0, x1, y1, u, n in boxes] + [f"{c}: nobody found, so no box" for c in none]
+    if not boxes:
+        return verdict("problem", "MediaPipe didn't find the participant, so there are no boxes to suggest.",
+                       details or _tail(text))
+    if rc != 0 or none:
+        return verdict("check", f"Boxes suggested for {len(boxes)} cameras, none for {', '.join(none) or 'one'}: "
+                       "check them, then Save boxes.", details)
+    return verdict("ok", f"Boxes suggested for {len(boxes)} cameras: check them through the takes, then Save boxes.",
+                   details)
+
+
+def auto_regions_command(state):
+    """The command that suggests the boxes from MediaPipe, on every kept take, saved with the longest one."""
+    take = longest_take(state)
+    if take is None:
+        raise ValueError("Record a take first.")
+    folder = Path(take["folder"])
+    listing = folder / "regions_takes.txt"
+    listing.write_text("\n".join(k["folder"] for k in recorded_takes(state)) + "\n", encoding="utf-8")
+    return dict(env="process", script="processing/auto_regions.py", args=[str(folder), "--takes-file", str(listing)],
+                parse="auto_regions", name=take["test"], label="Finding the participant in every take (MediaPipe)")
+
+
 def parse_process(text, rc, cmd, state):
     name = cmd.get("what") or protocols.PROTOCOLS.get(cmd.get("name"), {}).get("name", cmd.get("name", ""))
     if rc != 0:
@@ -938,7 +966,8 @@ def parse_check_tracking(text, rc, cmd, state):
 
 PARSERS = dict(check_devices=parse_check_devices, aim=parse_aim, record=parse_record,
                check_session=parse_check_session, calibrate=parse_calibrate, regions=parse_regions,
-               process=parse_process, export=parse_export, check_tracking=parse_check_tracking)
+               process=parse_process, export=parse_export, check_tracking=parse_check_tracking,
+               auto_regions=parse_auto_regions)
 
 PROGRESS = re.compile(r"(cam\d+): (\d+)/(\d+) frames \(([\d.]+) per s, about (\d+) min left\)")
 STAGE = re.compile(r"^\[(\d)/(\d)\] (.+)$")
