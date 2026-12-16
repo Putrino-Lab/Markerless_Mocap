@@ -136,6 +136,12 @@ def test_whole_session(app_url):
         page.wait_for_selector(".total.main:has-text('Total 3/57')")
 
         page.click("#flow button[data-run='calib-end']")
+        page.click("#ctx details.out-toggle summary")                     # the program's output stays open
+        page.wait_for_timeout(2500)                                       # while the panel redraws each second
+        assert page.locator("#ctx details.out-toggle[open]").count() == 1
+        page.click("#ctx details.out-toggle summary")                     # and closes when asked
+        page.wait_for_timeout(1200)
+        assert page.locator("#ctx details.out-toggle[open]").count() == 0
         wait_done(page, "calib-end")
 
         page.click("[data-mode='process']")
@@ -145,6 +151,17 @@ def test_whole_session(app_url):
         page.click("#after button[data-boxes]")                         # the boxes, drawn on the page
         page.wait_for_selector("#boxes [data-boxpic='cam2'] img", timeout=10000)
         page.wait_for_function("[...document.querySelectorAll('#boxes img')].every((i) => i.naturalWidth > 0)")
+        page.click("button[data-auto-boxes]")                           # MediaPipe's boxes (its practice stand-in)
+        page.wait_for_selector(".result.ok:has-text('Boxes suggested for 2 cameras')", timeout=20000)
+        page.wait_for_selector("#boxinfo-cam2:has-text('not saved yet')")
+        page.click("button[data-whole='cam2']")                         # cam2: the whole picture after all
+        page.eval_on_selector("#box-at", "(r) => { r.value = r.max; r.dispatchEvent(new Event('input', {bubbles: true})); }")
+        page.wait_for_function("[...document.querySelectorAll('#boxes img')].every((i) => "
+                               "i.src.includes('at=1.0000') && i.complete && !i.dataset.busy)")    # the end of the take
+        other = page.eval_on_selector("#box-take", "(s) => s.options[1].value").split("|")[1]
+        page.select_option("#box-take", index=1)                         # another take
+        page.wait_for_function(f"[...document.querySelectorAll('#boxes img')].every((i) => "
+                               f"i.src.includes('take={other}') && i.complete && i.naturalWidth > 0)")
         box = page.locator("[data-boxpic='cam1']").bounding_box()
         page.mouse.move(box["x"] + box["width"] * 0.15, box["y"] + box["height"] * 0.1)
         page.mouse.down()

@@ -212,6 +212,51 @@ def test_boxes_drawn_on_the_page(app_with_take):
     assert json.loads(get(f"{url}api/regions?token={app.token}")[2])["regions"] == saved
 
 
+def test_box_editor_slides_through_any_take(app_with_take):
+    app, url, settings, take = app_with_take
+    info = json.loads(get(f"{url}api/regions?token={app.token}")[2])
+    assert info["takes"] == [dict(test="fma-ue", id=take["id"], duration_s=0.3,
+                                  label="FMA-UE · right · Flexor synergy · take 1")]
+    assert info["suggested"] is None
+
+    def frame(at, cam="cam1", **extra):
+        q = "&".join(f"{k}={v}" for k, v in dict(test="fma-ue", take=take["id"], at=at, **extra).items())
+        return cv2.imdecode(np.frombuffer(get(f"{url}api/regionframe/{cam}.jpg?token={app.token}&{q}")[2], np.uint8),
+                            cv2.IMREAD_COLOR)
+
+    first, middle, last = frame(0), frame(0.5), frame(1)
+    assert np.abs(first.astype(int) - last.astype(int)).max() > 100          # the text "0-0" vs "0-8"
+    assert np.array_equal(middle, frame(0.47)) and np.array_equal(frame(7), last) and np.array_equal(frame(-1), first)
+    assert np.array_equal(frame("nan"), middle)
+    for bad in (f"{url}api/regionframe/cam1.jpg?token={app.token}&test=fma-ue&take=nope",
+                f"{url}api/regionframe/cam9.jpg?token={app.token}",
+                f"{url}api/regionframe/cam1.jpg?token={app.token}&at=x"):
+        with pytest.raises(urllib.error.HTTPError) as e:
+            get(bad)
+        assert e.value.code in (400, 404)
+
+
+def test_mediapipe_suggests_the_boxes(app_with_take):
+    """The suggestion runs as a job (here the practice stand-in) and is only shown: saving is still the user's."""
+    app, url, settings, take = app_with_take
+    settings.fake_dir = ROOT / "app" / "practice"
+    assert post(url, app, "auto_regions", {}) == {"ok": True}
+    end = time.time() + 30
+    while app.job.running and time.time() < end:
+        time.sleep(0.1)
+    job = app.snapshot()["job"]
+    assert job["status"] == "ok" and job["name"] == "auto_regions" and job["step"] == "regions"
+    assert "Boxes suggested for 2 cameras" in job["results"][0]["summary"]
+    assert (Path(take["folder"]) / "regions_takes.txt").read_text().strip() == take["folder"]
+    info = json.loads(get(f"{url}api/regions?token={app.token}")[2])
+    assert set(info["suggested"]["regions"]) == {"cam1", "cam2"} and info["regions"] == {}
+    assert app.state["steps"].get("regions", {}).get("status", "todo") == "todo"     # nothing saved by it
+    assert not (Path(take["folder"]) / "regions.json").exists()
+    with pytest.raises(urllib.error.HTTPError):                                    # no kept take: nothing to look at
+        app.state["assessments"]["fma-ue"]["takes"][0]["status"] = "discarded"
+        post(url, app, "auto_regions", {})
+
+
 def test_another_board_needs_its_size(app_with_take):
     app, url, settings, take = app_with_take
     st = app.state

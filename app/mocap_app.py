@@ -43,7 +43,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -83,11 +83,18 @@ def trigger_box_in_use(repo):
     modes = {d.get("config", {}).get("mode", "STANDALONE").upper() for d in orb}
     return kin.upper() == "SUBORDINATE" or (bool(modes) and modes == {"SECONDARY"})
 
+class FrameIndex(list):
+    """A camera's [(byte offset, length)] in one take, and the name of its .mjpeg (.video)."""
+    video = ""
+
+
 class Job:
     """One step running: its commands one after another, with their output."""
 
-    def __init__(self, step_id, title, cmds, test=None):
+    def __init__(self, step_id, title, cmds, test=None, record=True, name=None):
+        # record=False: the job helps with a step but isn't that step's result (the suggested boxes)
         self.step_id, self.title, self.cmds, self.test = step_id, title, cmds, test
+        self.record, self.name = record, name
         self.lines = deque(maxlen=2000)
         self.started = time.time()
         self.finished = None
@@ -104,6 +111,7 @@ class Job:
     def view(self):
         now = time.time()
         return dict(step=self.step_id, title=self.title, test=self.test, running=self.running, status=self.status,
+                    name=self.name, started=round(self.started, 3),
                     label=self.label, index=self.index, total=len(self.cmds),
                     elapsed=round((self.finished or now) - self.started, 1),
                     recording=self.recording_started is not None and self.running and
@@ -111,7 +119,7 @@ class Job:
                     recording_elapsed=None if self.recording_started is None
                     else round((self.finished or now) - self.recording_started, 1),
                     recording_folder=self.recording_folder, progress=self.progress, stage=self.stage,
-                    stop_requested=self.stop_requested, lines=list(self.lines)[-60:],
+                    stop_requested=self.stop_requested, lines=list(self.lines)[-200:],
                     results=[dict(status=r["status"], summary=r["summary"], details=r["details"])
                              for r in self.results],
                     kind=self.cmds[self.index]["parse"] if self.cmds else None)
@@ -510,6 +518,7 @@ class App:
         self.lock = threading.RLock()
         self.state = None
         self.job = None
+        self._frames_cache = OrderedDict()     # (take folder, camera) -> FrameIndex, for the box editor
         self.take = None                    # the take being recorded: dict(test, id, started)
         self.token = secrets.token_urlsafe(18)
         self.stop_file = Path(tempfile.gettempdir()) / f"mocap_stop_{os.getpid()}"
@@ -676,7 +685,12 @@ class App:
                 if res["updates"].get("folder"):
                     folder = res["updates"]["folder"]
         with self.lock:
-            job.status = ses.apply(self.settings, self.state, job.step_id, job.results) if job.results else "problem"
+            if not job.results:
+                job.status = "problem"
+            elif job.record:
+                job.status = ses.apply(self.settings, self.state, job.step_id, job.results)
+            else:
+                job.status = ses.worst(*(r["status"] for r in job.results))
             job.running, job.finished = False, time.time()
             self.stop_file.unlink(missing_ok=True)
             self._log(f"===== {ses.now()} {job.title}: {job.status}")
@@ -874,22 +888,82 @@ class App:
                      height=(c.get("profile") or {}).get("height")) for c in meta["cameras"]]
         return take, folder, meta, cams, saved
 
-    def region_frame(self, label):
-        """A JPEG from the middle of the longest take, straight out of the .mjpeg (no re-encoding)."""
+    def regions_info(self):
+        """What the page's box editor needs: the takes it can look through, the cameras, the saved
+        boxes and MediaPipe's suggestion (if one was made)."""
         with self.lock:
             take, folder, meta, cams, saved = self.regions_take()
+            takes = []
+            for k in ses.recorded_takes(self.state):
+                p = protocols.PROTOCOLS[k["test"]]
+                takes.append(dict(test=k["test"], id=k["id"], duration_s=k["duration_s"],
+                                  label=f"{p['name']} · {k['arm']} · {ses.task_name(k['test'], k['task'])} · take {k['n']}"))
+        suggested = None
+        path = folder / "regions_suggested.json"
+        if path.exists():
+            try:
+                suggested = json.loads(path.read_text())
+            except ValueError:
+                suggested = None
+        return dict(take=dict(test=take["test"], id=take["id"], folder=folder.name, duration_s=take["duration_s"]),
+                    cams=cams, regions=saved, takes=takes, suggested=suggested)
+
+    def auto_regions(self):
+        """Suggest the boxes from MediaPipe, looking through every take (processing/auto_regions.py)."""
+        with self.lock:
+            self._need_session()
+            self._idle()
+            step = next(s for s in ses.steps(self.state) if s["id"] == "regions")
+            if step["blocked"]:
+                raise ValueError(step["blocked"])
+            cmd = ses.auto_regions_command(self.state)
+            self.job = Job("regions", "Finding the participant for the boxes", [cmd], None, record=False,
+                           name="auto_regions")
+            threading.Thread(target=self._run, args=(self.job, True), daemon=True).start()
+
+    def region_frame(self, label, test=None, take_id=None, at=0.5):
+        """A JPEG from a take (default: the longest), `at` of the way through it (0 to 1), straight
+        out of the .mjpeg (no re-encoding), for drawing the boxes on the page."""
+        with self.lock:
+            self._need_session()
+            if test or take_id:
+                take = ses.find_take(self.state, test, take_id)
+                if not take.get("folder"):
+                    raise ValueError("That take has no recording.")
+            else:
+                take = ses.longest_take(self.state)
+                if take is None:
+                    raise ValueError("Record a take first.")
+        folder = Path(take["folder"])
+        index = self._frame_index(folder, label)
+        if not index:
+            raise ValueError("That camera saved no frames in this take.")
+        at = min(max(at, 0.0), 1.0) if at == at else 0.5           # at == at: not NaN
+        offset, length = index[int(round(at * (len(index) - 1)))]
+        with open(folder / index.video, "rb") as f:
+            f.seek(offset)
+            return f.read(length)
+
+    def _frame_index(self, folder, label):
+        """[(byte offset, length)] of one camera's frames in one take; kept for the last few takes,
+        so sliding through a take reads its frame log once."""
+        key = (str(folder), label)
+        hit = self._frames_cache.get(key)
+        if hit is not None:
+            self._frames_cache.move_to_end(key)
+            return hit
+        meta = json.loads((folder / "session.json").read_text())
         cam = next((c for c in meta["cameras"] if c["label"] == label), None)
         if cam is None:
             raise ValueError("No such camera in that take.")
         import csv as _csv
         with open(folder / cam["frames_csv"], newline="") as f:
-            rows = list(_csv.DictReader(f))
-        if not rows:
-            raise ValueError("That camera saved no frames in this take.")
-        row = rows[len(rows) // 2]
-        with open(folder / cam["video_file"], "rb") as f:
-            f.seek(int(row["byte_offset"]))
-            return f.read(int(row["byte_length"]))
+            index = FrameIndex((int(r["byte_offset"]), int(r["byte_length"])) for r in _csv.DictReader(f))
+        index.video = cam["video_file"]
+        self._frames_cache[key] = index
+        while len(self._frames_cache) > 24:
+            self._frames_cache.popitem(last=False)
+        return index
 
     def save_regions(self, regions):
         with self.lock:
@@ -1103,11 +1177,7 @@ def make_handler(app, port):
                 if not self._token_ok(q.get("token", [""])[0]):
                     return self._send(403, {"error": "forbidden"})
                 try:
-                    with app.lock:
-                        take, folder, meta, cams, saved = app.regions_take()
-                    return self._send(200, dict(take=dict(test=take["test"], id=take["id"], folder=folder.name,
-                                                          duration_s=take["duration_s"]),
-                                                cams=cams, regions=saved))
+                    return self._send(200, app.regions_info())
                 except (ValueError, OSError, KeyError) as e:
                     return self._send(400, {"error": str(e).strip("'")})
             if path.startswith("/api/regionframe/"):
@@ -1117,7 +1187,9 @@ def make_handler(app, port):
                 if not LABEL.match(label):
                     return self._send(404, {"error": "no such camera"})
                 try:
-                    return self._send(200, app.region_frame(label), "image/jpeg")
+                    at = float(q.get("at", ["0.5"])[0])
+                    return self._send(200, app.region_frame(label, q.get("test", [None])[0], q.get("take", [None])[0], at),
+                                      "image/jpeg")
                 except (ValueError, OSError, KeyError) as e:
                     return self._send(404, {"error": str(e).strip("'")})
             if path.startswith("/take/"):                 # /take/<token>/<test>/<take id>/<file in processed>
@@ -1196,6 +1268,8 @@ def make_handler(app, port):
                     answer = app.exposure(body.get("action", ""), body.get("kind"), body.get("value"))
                 elif action == "board_size":
                     app.board_size(body.get("square_mm"), body.get("marker_mm"))
+                elif action == "auto_regions":
+                    app.auto_regions()
                 elif action == "regions":
                     res = app.save_regions(body.get("regions") or {})
                     answer = dict(status=res["status"], summary=res["summary"])

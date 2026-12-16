@@ -82,6 +82,21 @@ function setHTML(el, html) {           // only touch the page when something cha
   return true;
 }
 
+// Redraw a panel that may hold the program's output without losing the reader's place in it:
+// it follows the end only if they were at the end, and it isn't redrawn while they select text in it.
+function redraw(el, html) {
+  if (!el) return false;
+  const sel = window.getSelection && window.getSelection();
+  if (sel && !sel.isCollapsed && sel.anchorNode && el.contains(sel.anchorNode)
+      && (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement).closest("pre.output")) return false;
+  const old = el.querySelector("pre.output");
+  const keep = old ? { top: old.scrollTop, end: old.scrollHeight - old.scrollTop - old.clientHeight < 30 } : null;
+  const changed = setHTML(el, html);
+  const pre = el.querySelector("pre.output");
+  if (changed && pre) pre.scrollTop = !keep || keep.end ? pre.scrollHeight : keep.top;
+  return changed;
+}
+
 function beep(freq) {
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
@@ -169,6 +184,7 @@ function render() {
   renderChip();
   recClock = S.take ? { start: Date.now() - S.take.elapsed * 1000 } : null;
   if (mode === "capture") renderCapture(); else renderProcess();
+  watchAutoBoxes();
   tick();
 }
 
@@ -723,9 +739,7 @@ function renderCtx() {
   else html = stepCard(st);
   const focus = document.activeElement && document.activeElement.closest("#ctx input, #ctx select");
   if (focus) return;                                   // don't redraw under someone typing
-  if (setHTML($("ctx"), html)) { delete lastHTML.inview; delete lastHTML.coach; }
-  const out = document.querySelector("#ctx pre.output");
-  if (out) out.scrollTop = out.scrollHeight;
+  if (redraw($("ctx"), html)) { delete lastHTML.inview; delete lastHTML.coach; }
 }
 
 function instructions(step) {
@@ -749,7 +763,7 @@ function instructions(step) {
     ${id === "calib-end" ? "<p class='hint'>The cameras must not have moved since the start calibration.</p>" : ""}`;
   if (id === "calibrate") return `<p>Works out where every camera is from the calibration recordings. About 10-20 minutes; nothing to do. Leave the laptop plugged in.</p>
     <p class="hint">The start calibration also sets ${hasTable() ? "the table" : "the surface the board lay on"} as the floor, using the second the board lay flat. The cameras turn off for this.</p>`;
-  if (id === "regions") return `<p>Draw a <b>generous box</b> around the participant in each camera: head to knees, both arms at full reach (forward, sideways and overhead)${hasTable() ? ", and the table where the hands work" : ""}. Every take uses the same boxes.</p>
+  if (id === "regions") return `<p>Draw a <b>generous box</b> around the participant in each camera: head to knees, both arms at full reach (forward, sideways and overhead)${hasTable() ? ", and the table where the hands work" : ""}. Every take uses the same boxes. <b>Find the participant with MediaPipe</b> draws them for you from every take; check them, then save.</p>
     <p class="hint">This stops MediaPipe from following the PT or anyone else in the picture.</p>`;
   if (id === "process") return `<p>For every kept take: finds the body and hands in every camera with MediaPipe, combines the cameras into 3D, cleans it and works out the joint angles. Then writes one joint-angle file per take, named by task, and an index of every take with its scores.</p>
     <p>About 1-1.5 hours per 10 minutes of takes. Leave the laptop plugged in and awake. If it stops, press <b>Start</b> again and it carries on with the takes not done yet.</p>`;
@@ -978,7 +992,7 @@ function jobHTML(job) {
       ${floorHTML(job.step)}
       ${next ? `<div class="actions"><button class="primary big" data-select-step="${next.id}">Next: ${esc(next.title)}</button></div>` : ""}`;
   }
-  const out = `<details ${showOutput ? "open" : ""} id="out-toggle"><summary>Show the program's output</summary>
+  const out = `<details class="out-toggle" ${showOutput ? "open" : ""}><summary>Show the program's output</summary>
     <pre class="output">${esc(job.lines.join("\n"))}</pre></details>`;
   const calib = (job.step === "calib-start" || job.step === "calib-end") && job.running;
   return `<h2>${esc(job.title)}</h2>${body}${calib ? `<div class="coach" id="coach">${coachHTML()}</div>` : ""}${out}`;
@@ -1106,50 +1120,148 @@ function renderProcMain() {
   }
   setHTML($("proc-head"), head);
   $("proc-body").classList.toggle("flush", flush);
-  const focus = document.activeElement && document.activeElement.closest("#proc-body input");
-  if (!focus) setHTML($("proc-body"), body);
-  const out = document.querySelector("#proc-body pre.output");
-  if (out && !out.dataset.user) out.scrollTop = out.scrollHeight;
+  const focus = document.activeElement && document.activeElement.closest("#proc-body input, #proc-body select");
+  if (!focus) redraw($("proc-body"), body);
   if (procSel.kind === "step" && procSel.id === "regions") loadBoxes();
 }
 
-// the boxes around the participant, drawn on a frame from the longest take
-let BOX = null;          // {key, take, cams, regions, imgs}
+// the boxes around the participant: drawn on frames from any take, anywhere in it, or suggested by MediaPipe
+let BOX = null;          // {key, take, cams, takes, saved, regions, suggested, view: {test, take, at}, dots}
+let autoSeen;            // the finished MediaPipe job whose boxes were already put in the editor
 
 function boxesHTML(st) {
   if (st.blocked) return `<div class="card"><p>${esc(st.blocked)}</p></div>`;
   if (!BOX || !BOX.cams) return `<div class="card"><p class="hint">Loading a picture from each camera…</p></div>`;
+  const job = S.job, sug = BOX.suggested;
+  const auto = job && job.name === "auto_regions" && !job.running ? job : null;
+  const used = sug ? Object.values(sug.frames || {}).reduce((a, f) => a + f[0], 0) : 0;
+  const opts = BOX.takes.map((k) => `<option value="${esc(k.test)}|${esc(k.id)}">${esc(k.label)} (${mmss(k.duration_s || 0)})</option>`).join("");
   return `<div class="card" style="max-width:none;margin-bottom:12px">${instructions(st)}
-      <p class="hint">Pictures from the middle of the longest take (${esc(BOX.take.id)}). Drag in a picture to draw its box; drag again to redo it.</p></div>
+      <div class="box-tools">
+        <button class="small ${sug ? "" : "primary"}" data-auto-boxes ${busy() ? "disabled" : ""}
+          title="Looks at frames from every take and puts each box around the farthest points MediaPipe found the participant">Find the participant with MediaPipe</button>
+        ${sug ? `<button class="small" data-use-suggested title="Put MediaPipe's boxes (dashed) back in every camera">Use MediaPipe's boxes</button>` : ""}
+        <label class="plain-check"><input type="checkbox" id="box-dots"> Where the hands went</label>
+      </div>
+      ${auto ? `<div class="result ${auto.status}"><b>${esc(auto.results.map((r) => r.summary).join(" "))}</b>${auto.results.map((r) =>
+        r.details.length ? `<ul>${r.details.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "").join("")}</div>` : ""}
+      <p class="hint">${sug ? `Dashed: MediaPipe's box, from ${used} frames across ${sug.takes} take${sug.takes === 1 ? "" : "s"}. ` : ""}Slide through a take to see the participant's farthest reach. Drag in a picture to draw its box; drag again to redo it. Then <b>Save boxes</b>.</p>
+      <div class="box-scrub">
+        <select id="box-take" title="The take the pictures come from">${opts}</select>
+        <input type="range" id="box-at" min="0" max="100" step="1" value="50" title="Slide through the take (arrow keys: one frame)">
+        <span id="box-time" class="mono"></span>
+      </div></div>
     <div id="boxes">${BOX.cams.map((c) => `<div class="box-cam" data-cam="${c.label}">
       <div class="head"><b>${c.label}</b><span class="grow hint" id="boxinfo-${c.label}"></span>
         <button class="small ghost" data-whole="${c.label}">Whole picture</button></div>
-      <div class="box-pic" data-boxpic="${c.label}"><img alt="A frame from ${c.label}" src="/api/regionframe/${c.label}.jpg?token=${encodeURIComponent(TOKEN)}&k=${encodeURIComponent(BOX.key)}"><canvas></canvas></div></div>`).join("")}</div>`;
+      <div class="box-pic" data-boxpic="${c.label}"><img alt="A frame from ${c.label}" data-cam="${c.label}"><canvas></canvas></div></div>`).join("")}</div>`;
 }
 
-async function loadBoxes(force) {
-  const longest = S.steps && stepById("regions");
-  if (!longest || longest.blocked) return;
+async function loadBoxes(force, opts) {
+  const step = S.steps && stepById("regions");
+  if (!step || step.blocked) return;
   const key = JSON.stringify(S.session.assessments ? Object.values(S.session.assessments).map((a) => a.takes.length) : []);
-  if (BOX && BOX.key === key && !force) { drawBoxes(); return; }
+  if (BOX && BOX.key === key && !force) { syncBoxControls(); showBoxFrames(); drawBoxes(); return; }
   if (loadBoxes.busy) return;
   loadBoxes.busy = true;
   try {
     const r = await fetch(`/api/regions?token=${encodeURIComponent(TOKEN)}`, { cache: "no-store" });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
-    BOX = { key, take: j.take, cams: j.cams, regions: {} };
-    for (const c of j.cams) BOX.regions[c.label] = j.regions[c.label] || null;
+    const old = BOX;
+    BOX = { key, take: j.take, cams: j.cams, takes: j.takes || [], suggested: j.suggested || null,
+            saved: {}, regions: {}, dots: old ? old.dots : true };
+    for (const c of j.cams) {
+      BOX.saved[c.label] = j.regions[c.label] || null;
+      BOX.regions[c.label] = opts && opts.keepEdits && old && c.label in old.regions ? old.regions[c.label] : BOX.saved[c.label];
+    }
+    if (opts && opts.useSuggested) useSuggested();
+    const still = old && old.view && BOX.takes.find((k) => k.test === old.view.test && k.id === old.view.take);
+    BOX.view = still ? old.view : { test: j.take.test, take: j.take.id, at: 0.5 };
     lastHTML["proc-body"] = null;
     renderProcMain();
-    document.querySelectorAll("#boxes img").forEach((im) => im.addEventListener("load", drawBoxes));
   } catch (e) {
     toast(e.message || "Couldn't load the pictures for the boxes.");
   } finally { loadBoxes.busy = false; }
 }
 
+function useSuggested() {
+  const sug = BOX && BOX.suggested;
+  if (!sug) return 0;
+  let n = 0;
+  for (const [cam, box] of Object.entries(sug.regions || {})) if (cam in BOX.regions && box) { BOX.regions[cam] = box.slice(); n++; }
+  return n;
+}
+
+// when the MediaPipe job finishes, its boxes go into the editor (not saved until Save boxes)
+function watchAutoBoxes() {
+  const j = S.job;
+  const done = j && j.name === "auto_regions" && !j.running ? j.started : null;
+  if (autoSeen === undefined) { autoSeen = done; return; }     // the page just opened: don't redo an old one
+  if (done == null || done === autoSeen) return;
+  autoSeen = done;
+  if (j.status === "problem") return;
+  loadBoxes(true, { useSuggested: true }).then(() => toast("MediaPipe's boxes are in: slide through a take to check them, then Save boxes."));
+}
+
+function frameURL(label) {
+  const v = BOX.view;
+  return `/api/regionframe/${label}.jpg?token=${encodeURIComponent(TOKEN)}&test=${encodeURIComponent(v.test)}` +
+    `&take=${encodeURIComponent(v.take)}&at=${v.at.toFixed(4)}`;
+}
+
+// one request per picture at a time: while one loads, the newest wanted frame waits its turn
+function showBoxFrames() {
+  if (!BOX || !BOX.view) return;
+  document.querySelectorAll("#boxes img[data-cam]").forEach((img) => {
+    const want = frameURL(img.dataset.cam);
+    img.dataset.want = want;
+    if (!img.dataset.busy && img.getAttribute("src") !== want) { img.dataset.busy = "1"; img.src = want; }
+  });
+}
+
+function frameArrived(img) {
+  if (!img || img.tagName !== "IMG" || !img.dataset.cam || !img.closest("#boxes")) return;
+  delete img.dataset.busy;
+  if (img.dataset.want && img.getAttribute("src") !== img.dataset.want) { img.dataset.busy = "1"; img.src = img.dataset.want; return; }
+  drawBoxes();
+}
+document.addEventListener("load", (e) => frameArrived(e.target), true);
+document.addEventListener("error", (e) => frameArrived(e.target), true);
+
+function viewTake() { return BOX && BOX.view && BOX.takes.find((k) => k.test === BOX.view.test && k.id === BOX.view.take); }
+
+function syncBoxControls() {
+  if (!BOX || !BOX.view) return;
+  const k = viewTake(), dur = (k && k.duration_s) || 0;
+  const sel = $("box-take"), rng = $("box-at"), dots = $("box-dots"), t = $("box-time");
+  const n = Math.max(1, Math.round(dur * 30) - 1);          // one step a frame (30 per second)
+  if (sel && document.activeElement !== sel) sel.value = `${BOX.view.test}|${BOX.view.take}`;
+  if (rng) { if (Number(rng.max) !== n) rng.max = n; if (document.activeElement !== rng) rng.value = Math.round(BOX.view.at * n); }
+  if (dots) dots.checked = !!BOX.dots;
+  if (t) t.textContent = `${mmss(BOX.view.at * dur)} of ${mmss(dur)}`;
+}
+
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "box-at" || !BOX || !BOX.view) return;
+  BOX.view.at = Number(e.target.value) / Math.max(1, Number(e.target.max));
+  syncBoxControls(); showBoxFrames();
+});
+document.addEventListener("change", (e) => {
+  if (!BOX) return;
+  if (e.target.id === "box-take") {
+    const [test, take] = e.target.value.split("|");
+    BOX.view = { test, take, at: 0.5 }; syncBoxControls(); showBoxFrames();
+  } else if (e.target.id === "box-dots") {
+    BOX.dots = e.target.checked; drawBoxes();
+  }
+});
+
+function sameBox(a, b) { return (!a && !b) || (a && b && a.every((v, i) => Math.round(v) === Math.round(b[i]))); }
+
 function drawBoxes() {
   if (!BOX) return;
+  const sug = BOX.suggested;
   for (const c of BOX.cams) {
     const pic = document.querySelector(`[data-boxpic="${c.label}"]`);
     if (!pic) continue;
@@ -1157,13 +1269,24 @@ function drawBoxes() {
     const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
     cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
     const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const r = contentRect(img, w, h);
     const W = img.naturalWidth || c.width || 1, H = img.naturalHeight || c.height || 1;
+    const r = contentRect(img, w, h);
+    const X = (x) => r.x + (x / W) * r.w, Y = (y) => r.y + (y / H) * r.h;
     const box = BOX.drag && BOX.drag.cam === c.label ? BOX.drag.box : BOX.regions[c.label];
     const info = $(`boxinfo-${c.label}`);
-    if (info) info.textContent = box ? `box ${box[2] - box[0]}×${box[3] - box[1]} px` : "whole picture (no box)";
+    if (info) info.textContent = (box ? `box ${box[2] - box[0]}×${box[3] - box[1]} px` : "whole picture (no box)")
+      + (sameBox(box, BOX.saved[c.label]) ? "" : " · not saved yet");
+    if (BOX.dots && sug && sug.points && sug.points[c.label]) {
+      g.fillStyle = "rgba(255, 196, 0, .75)";
+      for (const [x, y] of sug.points[c.label]) { g.beginPath(); g.arc(X(x), Y(y), 2.2, 0, 2 * Math.PI); g.fill(); }
+    }
+    const s = sug && sug.regions && sug.regions[c.label];
+    if (s && !sameBox(s, box)) {
+      g.save(); g.setLineDash([6, 5]); g.strokeStyle = "rgba(255, 196, 0, .9)"; g.lineWidth = 1.5;
+      g.strokeRect(X(s[0]), Y(s[1]), X(s[2]) - X(s[0]), Y(s[3]) - Y(s[1])); g.restore();
+    }
     if (!box) continue;
-    const x0 = r.x + (box[0] / W) * r.w, y0 = r.y + (box[1] / H) * r.h, x1 = r.x + (box[2] / W) * r.w, y1 = r.y + (box[3] / H) * r.h;
+    const x0 = X(box[0]), y0 = Y(box[1]), x1 = X(box[2]), y1 = Y(box[3]);
     g.fillStyle = "rgba(0,0,0,.55)";
     g.fillRect(r.x, r.y, r.w, y0 - r.y); g.fillRect(r.x, y1, r.w, r.y + r.h - y1);
     g.fillRect(r.x, y0, x0 - r.x, y1 - y0); g.fillRect(x1, y0, r.x + r.w - x1, y1 - y0);
@@ -1200,7 +1323,7 @@ document.addEventListener("mouseup", () => {
   if (!BOX || !BOX.drag) return;
   const d = BOX.drag;
   BOX.drag = null;
-  if (d.box[2] - d.box[0] > 20 && d.box[3] - d.box[1] > 20) BOX.regions[d.cam] = d.box;
+  if (d.box[2] - d.box[0] > 20 && d.box[3] - d.box[1] > 20) BOX.regions[d.cam] = d.box;   // a click alone keeps the box
   drawBoxes();
 });
 window.addEventListener("resize", () => drawBoxes());
@@ -1284,7 +1407,12 @@ document.addEventListener("click", (e) => {
   if (e.target.id === "modal") { closeModal(); return; }
   const b = e.target.closest("button, .step, summary, .tile, .cam-row .top, .take-item");
   if (!b) return;
-  if (b.tagName === "SUMMARY") { setTimeout(() => { showOutput = $("out-toggle")?.open; }, 0); return; }
+  if (b.tagName === "SUMMARY") {
+    // the click comes before the browser opens or closes it, so remember the state it is about to have
+    const det = b.parentElement;
+    if (det && det.classList.contains("out-toggle")) showOutput = !det.open;
+    return;
+  }
   const d = b.dataset;
   if (d.tile) {
     bigTile = bigTile === d.tile ? null : d.tile; render();
@@ -1361,7 +1489,11 @@ document.addEventListener("click", (e) => {
   } else if (d.boardSize !== undefined) {
     api("board_size", { square_mm: $("board-mm").value }).then(() => toast("Board size saved."));
   } else if (d.saveBoxes !== undefined) {
-    api("regions", { regions: BOX ? BOX.regions : {} }).then((j) => toast(j.summary));
+    api("regions", { regions: BOX ? BOX.regions : {} }).then((j) => { toast(j.summary); loadBoxes(true); });
+  } else if (d.autoBoxes !== undefined) {
+    api("auto_regions", {}).then(() => toast("Looking through every take for the participant: about a minute."));
+  } else if (d.useSuggested !== undefined) {
+    if (useSuggested()) drawBoxes();
   } else if (d.whole) {
     if (BOX) { BOX.regions[d.whole] = null; drawBoxes(); }
   } else if (d.viewTest) {
