@@ -199,6 +199,13 @@ def test_takes_scores_and_files(settings):
     with pytest.raises(ValueError):
         ses.set_score(settings, st, "fma-ue", t1["id"], "a2-elbow-flexion", 3)
     assert ses.best_scores(st, "fma-ue", "right") == {"a2-elbow-flexion": 2, "a2-supination": 0, "a1-flexors": 2}
+    ses.set_comment(settings, st, "fma-ue", t2["id"], "", "  Supination 0: forearm stayed pronated,\r\nelbow 2.  ")
+    ses.set_comment(settings, st, "fma-ue", "", "a1-reflexes", "Biceps reflex brisk")      # no recording
+    with pytest.raises(ValueError):
+        ses.set_comment(settings, st, "fma-ue", "", "nope", "x")
+    with pytest.raises(ValueError):
+        ses.set_comment(settings, st, "fma-ue", t1["id"], "", "x" * 2001)
+    assert t2["comment"] == "Supination 0: forearm stayed pronated,\nelbow 2." and t1["comment"] == ""
     ses.discard_take(settings, st, "fma-ue", t2["id"])                # a discarded take doesn't count
     assert ses.best_scores(st, "fma-ue", "right")["a2-elbow-flexion"] == 1
     ses.discard_take(settings, st, "fma-ue", t2["id"], False)
@@ -214,6 +221,8 @@ def test_takes_scores_and_files(settings):
         ("R_a2-flexor-synergy_t2", "a2-supination", "0"), ("R_a1-reflexes_scores", "a1-flexors", "2")}
     label = json.loads((Path(t2["folder"]) / "take.json").read_text())
     assert label["task_id"] == "a2-flexor-synergy" and label["scores"]["a2-elbow-flexion"] == 2 and label["kept"]
+    assert label["comment"].startswith("Supination 0") and doc["takes"][2]["comment"] == "Biceps reflex brisk"
+    assert {r["comment"] for r in rows if r["take_id"] == t2["id"]} == {"Supination 0: forearm stayed pronated,\nelbow 2."}
     # the name is only in the key file
     assert ses.name_for(settings, "P002") == "Jane Doe"
     for p in list(folder.rglob("*")) + [settings.sessions_dir / f"{st['key']}.json"]:

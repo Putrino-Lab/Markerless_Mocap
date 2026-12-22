@@ -638,6 +638,13 @@ class App:
             k = ses.set_score(self.settings, self.state, test, take_id, item_id, value)
             self._log(f"[score] {k['id']} {item_id} = {value}")
 
+    def comment(self, test, take_id, task_id, text):
+        with self.lock:
+            self._need_session()
+            k = ses.set_comment(self.settings, self.state, test, take_id, task_id, text)
+            self._log(f"[comment] {k['id']}: {len(k['comment'])} characters")      # the text stays out of the log
+            return dict(take=k["id"], comment=k["comment"])
+
     # ---------------------------------------------------------------- steps
     def run(self, step_id):
         with self.lock:
@@ -1254,6 +1261,8 @@ def make_handler(app, port):
                     app.take_discard(body["test"], body["take"], bool(body.get("discard", True)))
                 elif action == "score":
                     app.score(body["test"], body.get("take") or "", body["item"], body.get("value"))
+                elif action == "comment":
+                    answer = app.comment(body["test"], body.get("take") or "", body.get("task") or "", body.get("text"))
                 elif action == "test":
                     app.set_test(body["test"], body.get("include", True))
                 elif action == "arm":

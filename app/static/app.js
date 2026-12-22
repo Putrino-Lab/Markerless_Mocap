@@ -737,9 +737,22 @@ function renderCtx() {
   if (st.test) html = recorderHTML(st.test);
   else if (job && job.step === selected) html = jobHTML(job);
   else html = stepCard(st);
-  const focus = document.activeElement && document.activeElement.closest("#ctx input, #ctx select");
-  if (focus) return;                                   // don't redraw under someone typing
-  if (redraw($("ctx"), html)) { delete lastHTML.inview; delete lastHTML.coach; }
+  const focus = document.activeElement && document.activeElement.closest("#ctx input, #ctx select, #ctx textarea");
+  if (focus || pressing()) return;                     // don't redraw under someone typing or clicking
+  if (redraw($("ctx"), html)) {
+    delete lastHTML.inview; delete lastHTML.coach;
+    const iv = $("inview");
+    if (iv) setHTML(iv, inViewHTML(iv.dataset.test));
+  }
+}
+
+// A button pressed while its panel is redrawn never gets its click (the button under the mouse is
+// replaced between press and release). So nothing redraws while the mouse button is held down.
+let pressedAt = 0;
+function pressing() { return pressedAt && performance.now() - pressedAt < 3000; }
+window.addEventListener("pointerdown", () => { pressedAt = performance.now(); }, true);
+for (const ev of ["pointerup", "pointercancel", "blur"]) {
+  window.addEventListener(ev, () => { if (pressedAt) { pressedAt = 0; setTimeout(render, 0); } }, true);
 }
 
 function instructions(step) {
@@ -888,11 +901,12 @@ function recorderHTML(test) {
       <div class="task-name">${esc(task.name)}</div>
       <p class="how">${esc(task.how)}</p>
       <div class="rec-controls">${controls}</div>
-      ${task.record ? `<div class="inview" id="inview" data-test="${test}">${inViewHTML(test)}</div>` : ""}
+      ${task.record ? `<div class="inview" id="inview" data-test="${test}"></div>` : ""}
       ${chips ? `<div class="takes">${chips}</div>` : ""}
     </div>
     <div class="score-head"><h3>${scoreTitle}</h3>${scoreNote}</div>
     ${scoreGrid(test, task, target)}
+    ${commentHTML(test, task, target)}
     <div class="nav-row">
       ${prev ? `<button data-goto-task="${prev.id}" data-test="${test}">← ${esc(prev.name)}</button>` : "<span></span>"}
       ${next ? `<button class="primary" data-goto-task="${next.id}" data-test="${test}">Next: ${esc(next.name)} →</button>` : ""}
@@ -939,6 +953,44 @@ function takeChip(test, arm, task, k) {
       ? `<button class="x" data-keep="${esc(k.id)}" data-test="${test}" title="Use this take again">Keep</button>`
       : `<button class="x" data-discard="${esc(k.id)}" data-test="${test}" title="Leave this take out of processing and the totals (its files are kept)">Discard</button>`}</span>`;
 }
+
+// the examiner's comment on the scores: saved as they type (a moment after they stop) and when they leave the box
+function commentHTML(test, task, target) {
+  const takeId = target ? target.id : "";
+  const where = target && target.folder ? `take ${target.n}` : "the scores without a recording";
+  const text = target ? (target.comment || "") : "";
+  const disabled = target && target.status === "discarded" ? "disabled" : "";
+  return `<div class="comment-box">
+    <label for="score-comment">Comments on the scores <span class="hint">Why points were given or taken off. Saved with ${esc(where)}. No names or MRNs.</span></label>
+    <textarea id="score-comment" rows="3" maxlength="2000" ${disabled} data-test="${test}" data-take="${esc(takeId)}" data-task="${task.id}"
+      placeholder="e.g. Abduction 1: elbow bent about 40° on the way up, trunk leaned left.">${esc(text)}</textarea>
+    <span class="hint" id="comment-state"></span></div>`;
+}
+
+const commentTimers = {};
+function saveComment(box) {
+  const { test, take, task } = box.dataset, text = box.value;
+  const key = `${test}|${take}|${task}`;
+  clearTimeout(commentTimers[key]); delete commentTimers[key];
+  const state = $("comment-state");
+  if (state) state.textContent = "Saving…";
+  return api("comment", { test, take, task, text }, true)
+    .then(() => { const st = $("comment-state"); if (st) st.textContent = "Saved"; })
+    .catch((e) => { const st = $("comment-state"); if (st) st.textContent = `Not saved: ${e.message || "try again"}`; });
+}
+document.addEventListener("input", (e) => {
+  const box = e.target;
+  if (box.id !== "score-comment") return;
+  const { test, take, task } = box.dataset;
+  const k = take ? takesOf(test).find((x) => x.id === take) : null;
+  if (k) k.comment = box.value;                       // so a redraw before the save shows what was typed
+  const state = $("comment-state");
+  if (state) state.textContent = "";
+  const key = `${test}|${take}|${task}`;
+  clearTimeout(commentTimers[key]);
+  commentTimers[key] = setTimeout(() => saveComment(box), 800);
+});
+document.addEventListener("change", (e) => { if (e.target.id === "score-comment") saveComment(e.target); });
 
 function keyItem(task, target) {
   // the item the number keys score: the first one without a score on this take
@@ -1093,7 +1145,8 @@ function renderProcMain() {
     const items = k ? (taskById(procSel.test, k.task) || { items: [] }).items : [];
     const scores = k ? Object.entries(k.scores).map(([i, v]) => `${(items.find((x) => x.id === i) || { name: i }).name} ${v}`).join(", ") : "";
     head = `<span class="grow"><span class="tag ${procSel.test}">${esc(testName(procSel.test))}</span> <b>${esc(k ? takeLabel(procSel.test, k) : procSel.take)}</b>
-      <small>· ${k ? `${k.arm} arm · ${k.duration_s != null ? mmss(k.duration_s) : ""}${scores ? ` · scores: ${esc(scores)}` : ""}` : ""}</small></span>
+      <small>· ${k ? `${k.arm} arm · ${k.duration_s != null ? mmss(k.duration_s) : ""}${scores ? ` · scores: ${esc(scores)}` : ""}` : ""}</small>
+      ${k && k.comment ? `<div class="take-comment" title="The examiner's comment on the scores">${esc(k.comment)}</div>` : ""}</span>
       ${has ? `<button class="small" data-summary>Summary</button><a class="btn-link" href="${base}/viewer.html" target="_blank" rel="noopener">Open in a new tab</a>` : ""}
       <button class="small ghost" data-open="take" data-test="${procSel.test}" data-take="${esc(procSel.take)}">Folder</button>`;
     if (has) {
@@ -1121,7 +1174,7 @@ function renderProcMain() {
   setHTML($("proc-head"), head);
   $("proc-body").classList.toggle("flush", flush);
   const focus = document.activeElement && document.activeElement.closest("#proc-body input, #proc-body select");
-  if (!focus) redraw($("proc-body"), body);
+  if (!focus && !pressing()) redraw($("proc-body"), body);
   if (procSel.kind === "step" && procSel.id === "regions") loadBoxes();
 }
 
@@ -1394,7 +1447,9 @@ function score(test, take, item, value, task) {
   const target = take ? takesOf(test).find((k) => k.id === take) : null;
   const cur = target ? target.scores[item] : best(test, armOf(test))[item];
   // pressing the chosen score again clears it
-  return api("score", { test, take, item, value: target && cur === value ? null : value })
+  const clear = !!target && cur === value;
+  if (target) { if (clear) delete target.scores[item]; else target.scores[item] = value; }   // shown before the save comes back
+  return api("score", { test, take, item, value: clear ? null : value })
     .then(() => { if (!take) { const k = takesOf(test, armOf(test), task).find((x) => !x.folder); if (k) curTake[`${test}|${armOf(test)}|${task}`] = k.id; render(); } });
 }
 
@@ -1402,6 +1457,21 @@ function gotoTask(test, task) {
   curTask[test] = task; render();
   $("ctx").scrollTo({ top: 0 });
 }
+
+// Score buttons act the moment they are pressed (not on release): quick, and nothing can swallow it.
+function pressScore(b) {
+  const d = b.dataset;
+  const take = d.take ? takesOf(d.test).find((k) => k.id === d.take) : null;
+  const on = b.classList.contains("on");
+  b.closest(".opts").querySelectorAll("button.opt").forEach((x) => x.classList.toggle("on", x === b && !(on && take)));
+  score(d.test, d.take, d.score, Number(d.value), d.task).catch(() => {});
+}
+document.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  const b = e.target.closest("button.opt[data-score]");
+  if (!b || b.disabled) return;
+  pressScore(b);
+});
 
 document.addEventListener("click", (e) => {
   if (e.target.id === "modal") { closeModal(); return; }
@@ -1458,7 +1528,7 @@ document.addEventListener("click", (e) => {
     e.stopPropagation();
     api("take_discard", { test: d.test, take: d.keep, discard: false });
   } else if (d.score) {
-    score(d.test, d.take, d.score, Number(d.value), d.task).catch(() => {});
+    if (e.detail === 0) pressScore(b);                  // Enter on a focused button; mouse and touch score on the press
   } else if (d.task && b.classList.contains("task-cell")) {
     gotoTask(d.test, d.task);
   } else if (d.gotoTask) {

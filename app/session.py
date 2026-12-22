@@ -347,7 +347,7 @@ def new_take(settings, state, test, task_id):
     a = assessment(settings, state, test)
     folder = Path(a["folder"]) / "takes" / f"{datetime.now():%Y-%m-%d_%H%M%S}_{take_id}"
     return dict(id=take_id, test=test, task=t["id"], arm=arm, n=n, folder=str(folder), started=now(),
-                duration_s=None, status="recording", check=None, cameras=[], scores={}, note="")
+                duration_s=None, status="recording", check=None, cameras=[], scores={}, note="", comment="")
 
 
 def begin_take(settings, state, take):
@@ -406,20 +406,49 @@ def set_score(settings, state, test, take_id, item_id, value, task_id=None):
         if take["task"] != task["id"]:
             raise ValueError("That item belongs to another task.")
     else:
-        arm = arm_of(state, test)
-        take_id = f"{arm[0].upper()}_{task['id']}_scores"
-        found = [t for t in takes(state, test) if t["id"] == take_id]
-        if found:
-            take = found[0]
-        else:
-            take = dict(id=take_id, test=test, task=task["id"], arm=arm, n=0, folder=None, started=now(),
-                        duration_s=None, status="kept", check=None, cameras=[], scores={},
-                        note="scored without a recording")
-            assessment(settings, state, test)["takes"].append(take)
+        take = no_recording_take(settings, state, test, task)
     if value is None:
         take["scores"].pop(item_id, None)
     else:
         take["scores"][item_id] = value
+    save(settings, state)
+    write_assessment_files(settings, state, test)
+    return take
+
+
+def no_recording_take(settings, state, test, task):
+    """The task's scores given without a recording (e.g. reflexes): one per task and arm, made when needed."""
+    arm = arm_of(state, test)
+    take_id = f"{arm[0].upper()}_{task['id']}_scores"
+    found = [t for t in takes(state, test) if t["id"] == take_id]
+    if found:
+        return found[0]
+    take = dict(id=take_id, test=test, task=task["id"], arm=arm, n=0, folder=None, started=now(),
+                duration_s=None, status="kept", check=None, cameras=[], scores={},
+                note="scored without a recording", comment="")
+    assessment(settings, state, test)["takes"].append(take)
+    return take
+
+
+COMMENT_MAX = 2000
+
+
+def set_comment(settings, state, test, take_id, task_id, text):
+    """The examiner's comment on a take's scores: why points were given or taken off. take_id ""
+    is the task's scores without a recording. Kept with the scores (assessment.json, scores.csv,
+    take.json), never in a file name or the session log."""
+    text = (text or "").replace("\r\n", "\n").strip()
+    if len(text) > COMMENT_MAX:
+        raise ValueError(f"Comments can be up to {COMMENT_MAX} characters.")
+    if take_id:
+        take = find_take(state, test, take_id)
+    else:
+        try:
+            task = protocols.get_task(test, task_id)
+        except KeyError:
+            raise ValueError("No such task.") from None
+        take = no_recording_take(settings, state, test, task)
+    take["comment"] = text
     save(settings, state)
     write_assessment_files(settings, state, test)
     return take
@@ -481,7 +510,7 @@ def write_assessment_files(settings, state, test=None):
         with open(folder / "scores.csv", "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(["study_id", "visit", "test", "arm", "section", "task_id", "task", "take", "take_id", "kept",
-                        "item_id", "item", "part", "score", "duration_s", "take_folder"])
+                        "item_id", "item", "part", "score", "duration_s", "take_folder", "comment"])
             for k in a["takes"]:
                 if k["task"] == "whole":
                     continue
@@ -490,7 +519,7 @@ def write_assessment_files(settings, state, test=None):
                     w.writerow([state["study_id"], state["visit"], p["name"], k["arm"], task["section"], task["id"],
                                 task["name"], k["n"], k["id"], int(k["status"] == "kept"), it["id"], it["name"],
                                 it["part"], k["scores"].get(it["id"], ""), k["duration_s"] or "",
-                                Path(k["folder"]).name if k["folder"] else ""])
+                                Path(k["folder"]).name if k["folder"] else "", k.get("comment", "")])
         for k in a["takes"]:
             if k["folder"] and Path(k["folder"]).exists() and k["task"] != "whole":
                 task = protocols.get_task(t, k["task"])
@@ -500,7 +529,7 @@ def write_assessment_files(settings, state, test=None):
                              scores={it["id"]: k["scores"].get(it["id"]) for it in task["items"]},
                              items={it["id"]: it["name"] for it in task["items"]},
                              item_max={it["id"]: max(o["value"] for o in it["options"]) for it in task["items"]},
-                             note=k.get("note", ""))
+                             note=k.get("note", ""), comment=k.get("comment", ""))
                 (Path(k["folder"]) / "take.json").write_text(json.dumps(label, indent=1), encoding="utf-8")
 
 

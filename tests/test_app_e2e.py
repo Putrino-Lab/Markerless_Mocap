@@ -102,12 +102,22 @@ def test_whole_session(app_url):
         page.click("#ctx .task-cell[data-task='a2-flexor-synergy']")
         page.click("#ctx button[data-take-start='a2-flexor-synergy']")
         page.wait_for_selector("#rec-bar button.stop-btn")
-        page.click("button[data-score='a2-elbow-flexion'][data-value='1']")      # scored while recording
-        page.wait_for_selector("button.opt.on[data-score='a2-elbow-flexion'][data-value='1']")
+        page.wait_for_selector("#inview .badge", timeout=10000)                  # live badges changing under the panel
+        page.hover("button[data-score='a2-elbow-flexion'][data-value='1']")      # scored while recording, with a slow
+        page.mouse.down()                                                        # press: the panel redraws meanwhile
+        page.wait_for_selector("button.opt.on[data-score='a2-elbow-flexion'][data-value='1']", timeout=1000)
+        for _ in range(3):                         # what flickering live badges did: the panel rebuilt mid-press
+            page.evaluate("() => { delete lastHTML.ctx; render(); }")
+            page.wait_for_timeout(300)
+        page.mouse.up()
+        page.wait_for_timeout(800)
+        assert page.locator("button.opt.on[data-score='a2-elbow-flexion'][data-value='1']").count() == 1   # once, not toggled
         page.wait_for_selector("#inview .badge.ok", timeout=10000)               # the arm is in view
         page.screenshot(path=str(SHOTS / "recording_take.png"))
         page.click("#rec-bar button[data-take-stop]")
         page.wait_for_selector("#ctx button.rec-btn:has-text('Record take 2')")
+        page.fill("#score-comment", "Elbow flexion 1: only partway to the ear.\nShoulder hiked.")
+        page.wait_for_selector("#comment-state:has-text('Saved')", timeout=5000)
         page.click("button[data-score='a2-supination'][data-value='2']")
         page.keyboard.press(" ")                                                 # Space: record take 2
         page.wait_for_selector("#rec-bar button.stop-btn")
@@ -194,10 +204,12 @@ def test_whole_session(app_url):
                                                     ("R_a2-flexor-synergy_t2", "discarded"),
                                                     ("R_a1-reflexes_scores", "kept")]
     assert fma[0]["scores"] == {"a2-elbow-flexion": 1, "a2-supination": 2}
+    assert fma[0]["comment"] == "Elbow flexion 1: only partway to the ear.\nShoulder hiked." and fma[1]["comment"] == ""
     assert fma[2]["scores"] == {"a1-flexors": 2}
     folder = Path(st["assessments"]["fma-ue"]["folder"])
     index = list(csv.DictReader(open(folder / "export" / "takes_index.csv", encoding="utf-8")))
     assert [r["take_id"] for r in index] == ["R_a2-flexor-synergy_t1"]
+    assert index[0]["comment"].startswith("Elbow flexion 1: only partway")
     assert (folder / "export" / "fma-ue_right_a2-flexor-synergy_take1_angles.csv").exists()
     arat = Path(st["assessments"]["arat"]["folder"])
     assert (arat / "export" / "arat_right_grasp-1_take1_angles.csv").exists()
@@ -211,4 +223,4 @@ def test_whole_session(app_url):
     log = ses.log_path(settings, st).read_text()
     assert "camera_service.py" in log and "[take]" in log and "[score]" in log and "process_recording.py" in log
     assert "live_tracker.py" in log and "[exposure]" in log and "[regions]" in log
-    assert "Jane" not in log
+    assert "Jane" not in log and "[comment] R_a2-flexor-synergy_t1" in log and "partway" not in log
