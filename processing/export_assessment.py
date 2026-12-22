@@ -5,7 +5,8 @@ their task and scores, written by the app) and each processed take's angles.csv,
 
     <test folder>\\export\\
         takes_index.csv          one row per kept take: arm, section, task, take number, duration,
-                                 the score of every item of its task, the task's total, its angle file
+                                 the score of every item of its task, the task's total, the examiner's
+                                 comment on the scores, its angle file
         <test>_<arm>_<task>_take<n>_angles.csv
                                  that take's joint angles frame by frame, with the labels repeated
                                  on every row (study ID, visit, arm, task, take)
@@ -80,7 +81,7 @@ def export(folder):
         w = csv.writer(f)
         w.writerow(["study_id", "visit", "date", "test", "age", "sex", "condition", "affected_side", "arm", "section",
                     "task_id", "task", "take", "take_id", "duration_s", "check", "task_score", "task_max",
-                    "items_scored"] + [f"score_{i}" for i in item_ids] + ["angles_file", "take_folder"])
+                    "items_scored"] + [f"score_{i}" for i in item_ids] + ["comment", "angles_file", "take_folder"])
         for k in takes:
             tj = take_json.get(k["id"], {})
             items = tj.get("items", {})
@@ -91,7 +92,8 @@ def export(folder):
                         k.get("check") or "", sum(scored) if scored else "",
                         sum(tj.get("item_max", {}).values()) or "",
                         f"{len(scored)}/{len(items)}"]
-                       + [k["scores"].get(i, "") for i in item_ids] + [by_id.get(k["id"], ""), k["folder"]])
+                       + [k["scores"].get(i, "") for i in item_ids]
+                       + [k.get("comment", ""), by_id.get(k["id"], ""), k["folder"]])
     if not written:
         all_path.unlink(missing_ok=True)
     print(f"Wrote {len(written)} take(s) to {out}")
